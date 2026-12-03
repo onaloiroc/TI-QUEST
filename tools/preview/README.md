@@ -15,7 +15,7 @@ Depois abra no navegador (ou use os scripts `.cjs` com Playwright, que salvam PN
 |---|---|
 | `?c=arquimago,guardiao_firewall` | os 4 poderes de cada classe (7 quadros cada) |
 | `?boss=impressora,api503&p=slam,ring,critical` | golpes de chefe forçados (`swipe`, `slam`, `ring`, `beam`, `rain`, `charge`, `critical`) |
-| `?foe=impressora,pacote,lacaio` | inimigo agindo sozinho: comportamento (6 s), ataque em câmera lenta e morte |
+| `?foe=impressora,pacote,lacaio` | inimigo agindo sozinho: comportamento (6 s), andar quadro a quadro, ataque em câmera lenta e morte |
 | `&z=0.6` | zoom |
 
 Classes: `arquimago`, `guardiao_firewall`, `cacador_bugs`, `ferreiro_codigo`, `druida_redes`, `paladino_suporte`,
@@ -29,7 +29,7 @@ Comuns: `pacote`, `cookie`, `log`, `spam`, `driver`; e `lacaio`.
 |---|---|
 | `w` | `livro`, `cajado`, `cajado_nodoso`, `frascos`, `arco_longo`, `espada_escudo` (lista) |
 | `d` | direções: `r` direita, `l` esquerda, `d` baixo, `u` cima (lista) |
-| `m` | `combo` (segura o ataque), `cast` (conjura o 1º poder), `walk` |
+| `m` | `combo` (segura o ataque), `cast` (conjura o 1º poder), `walk`, `idle` (parado: respiração) |
 | `n`, `dt` | número de quadros e intervalo em segundos (ex.: `n=12&dt=0.05`) |
 | `z`, `r` | zoom; raridade (`comum`, `rara`, `epica`) |
 

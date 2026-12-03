@@ -1,5 +1,9 @@
 # Servidor e integração com o GRTI (Etapas C e D)
 
+> **Atualização (T80): o backend roda na VPS**, com API própria (`server/api`, Fastify + Postgres da VPS), login com a
+> conta do GRTI e webhook direto do GRTI para a API. Roteiro: [`vps/DEPLOY.md`](vps/DEPLOY.md). A pasta `supabase/`
+> abaixo fica como referência da versão anterior (schema no Supabase do GRTI + edge function) e não é mais o caminho.
+
 > **Status: preparado, NÃO aplicado.** Nada aqui foi executado em sistemas reais. Cada passo precisa de
 > autorização do gestor e de quem mantém o GRTI, e as credenciais ficam só nos painéis do Supabase e do n8n.
 

@@ -48,4 +48,4 @@ class Bus {
 export const gameBus = new Bus();
 
 // Somente em desenvolvimento: permite testes automatizados de ponta a ponta acionarem eventos do jogo.
-if (import.meta.env.DEV && typeof window !== 'undefined') (window as unknown as { __tiquestBus: Bus }).__tiquestBus = gameBus;
+if ((import.meta.env.DEV || import.meta.env.VITE_MODO_TESTE === '1') && typeof window !== 'undefined') (window as unknown as { __tiquestBus: Bus }).__tiquestBus = gameBus;

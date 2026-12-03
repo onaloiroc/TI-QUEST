@@ -1,6 +1,8 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Navigate, useNavigate } from 'react-router-dom';
-import { Award, Backpack, BookOpen, Coins, Dumbbell, GitBranch, Hammer, Compass, Lock, Network, ScrollText, Swords, User, X } from 'lucide-react';
+import { Award, Backpack, BookOpen, Coins, Dumbbell, GitBranch, Hammer, Compass, Network, ScrollText, Swords, User } from 'lucide-react';
+import GameClock from '../components/GameClock';
+import PxIcon from '../components/PxIcon';
 import { useGame } from '../store/gameStore';
 import { useActiveCharacter, useCharacterProgress } from '../store/selectors';
 import { CLASSES } from '../domain/classes';
@@ -35,6 +37,7 @@ import TouchPad from '../components/TouchPad';
 import { sound } from '../game/audio';
 import { CLASS_WEAPONS, RARITY_COLOR, RARITY_LABEL, WEAPON_TYPES, canUpgrade, equippedWeapon, pendingWeaponRewards, weaponStats } from '../domain/weapons';
 import { PlayerQuestActions, lastGmNote } from '../components/quests';
+import MonsterFace from '../components/MonsterFace';
 import { OPEN, PLAYER_TURN, isOverdue } from '../domain/missions';
 
 // O Phaser só é carregado quando o mundo abre (mantém o resto do app leve).
@@ -160,7 +163,7 @@ function WorldScreen() {
   const onInteract = useCallback(
     (t: InteractTarget) => {
       if (t.kind === 'place') {
-        const map: Record<string, PanelId> = { taverna: 'missoes', biblioteca: 'grimorio', torre: 'torre', academia: 'academia', arena: 'arena', masmorra: 'masmorra' };
+        const map: Record<string, PanelId> = { taverna: 'missoes', biblioteca: 'grimorio', torre: 'torre', academia: 'academia', arena: 'arena', masmorra: 'masmorra', ferreiro: 'ferreiro', botica: 'loja' };
         setPanel(map[t.id]!);
       } else if (t.kind === 'npc') {
         const c = characters.find((x) => x.id === t.id);
@@ -245,28 +248,31 @@ function WorldScreen() {
       </Suspense>
 
       {/* HUD: personagem */}
-      <div className="pointer-events-none absolute left-0 top-0 p-3 sm:p-4" style={{ paddingTop: 'max(12px, env(safe-area-inset-top))' }}>
-        <div className="hud-frame pointer-events-auto flex items-center gap-3 px-3 py-2">
+      {/* HUD de cima: herói à esquerda e temporada à direita na MESMA linha, senão em tela estreita um cobre o outro */}
+      <div className="pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between gap-2 p-3 sm:p-4" style={{ paddingTop: 'max(12px, env(safe-area-inset-top))' }}>
+        <div className="hud-frame pointer-events-auto flex min-w-0 items-center gap-3 px-3 py-2">
           <div className="grid h-11 w-11 place-items-center rounded-md border-2 border-gilt/70 bg-black/40 font-tome text-lg font-bold text-gilt" aria-label={`Nível ${progress.level}`}>
             {progress.level}
           </div>
           <div className="min-w-0">
             <p className="truncate font-tome text-sm font-bold text-parchment">{active.employeeDisplayName}</p>
             <p className="truncate text-xs text-parchment/70">{cls.name}</p>
-            <div className="mt-1 h-1.5 w-36 overflow-hidden rounded-full bg-black/50 ring-1 ring-gilt/40" role="progressbar" aria-valuenow={progress.intoLevel} aria-valuemax={progress.needed} aria-label="Experiência">
+            <div className="mt-1 h-1.5 w-24 overflow-hidden rounded-full bg-black/50 ring-1 ring-gilt/40 sm:w-36" role="progressbar" aria-valuenow={progress.intoLevel} aria-valuemax={progress.needed} aria-label="Experiência">
               <div className="h-full bg-gradient-to-r from-[#c9a24a] to-[#f6e3a1]" style={{ width: `${progress.ratio * 100}%` }} />
             </div>
           </div>
         </div>
-      </div>
 
-      {/* HUD: temporada e som */}
-      <div className="pointer-events-none absolute right-0 top-0 flex items-start gap-2 p-3 sm:p-4" style={{ paddingTop: 'max(12px, env(safe-area-inset-top))' }}>
+        {/* Temporada e som */}
+        <div className="flex max-w-[62%] shrink-0 flex-wrap items-start justify-end gap-2 sm:max-w-none">
         {TEST_MODE && <span className="hud-frame px-2 py-1 font-tome text-xs font-bold uppercase tracking-widest text-[#ff9f43]" title="Versão de teste: 9.999 moedas e raridade livre no Ferreiro">Modo teste</span>}
         <SoundToggle className="pointer-events-auto" />
         <div className="hud-frame px-3 py-2 text-right">
-          <p className="font-tome text-xs font-bold uppercase tracking-widest text-gilt">Season 1</p>
-          <p className="text-xs text-parchment/80">A Era das Guildas</p>
+          {/* Em tela de celular sobra só o relógio: o nome da temporada espremia o painel do herói */}
+          <p className="hidden font-tome text-xs font-bold uppercase tracking-widest text-gilt sm:block">Season 1</p>
+          <p className="hidden text-xs text-parchment/80 sm:block">A Era das Guildas</p>
+          <GameClock />
+        </div>
         </div>
       </div>
 
@@ -328,7 +334,7 @@ function WorldScreen() {
           aria-label={menuOpen ? 'Fechar menu' : 'Abrir menu'}
           className="px-slot grid h-16 w-16 place-items-center transition hover:brightness-125 focus:outline-none focus-visible:ring-4 focus-visible:ring-gilt/50"
         >
-          {menuOpen ? <X className="h-7 w-7 text-gilt" /> : <img src={MENU_ICON('menu')} alt="" className="px-icon h-10 w-10" />}
+          {menuOpen ? <PxIcon name="fechar" className="h-8 w-8" /> : <img src={MENU_ICON('menu')} alt="" className="px-icon h-10 w-10" />}
           <span className="sr-only">Menu</span>
         </button>
       </nav>
@@ -413,7 +419,7 @@ function PanelWindow({ title, onClose, wide, children }: { title: string; onClos
         <header className="px-title -mx-2 -mt-2 flex items-center justify-between gap-3">
           <h2 className="font-gothic text-2xl leading-none text-[#ffd36b] [text-shadow:0_2px_0_#000] sm:text-3xl">{title}</h2>
           <button onClick={onClose} className="px-btn grid h-8 w-8 place-items-center !px-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-gilt" aria-label="Fechar (Esc)">
-            <X className="h-4 w-4" />
+            <PxIcon name="fechar" className="h-5 w-5" />
           </button>
         </header>
         <div className="min-h-0 overflow-y-auto p-2 sm:p-3">{children}</div>
@@ -606,7 +612,7 @@ function HuntPanel({ characterId, onHunt }: { characterId: string; onHunt: () =>
       </ul>
       <p className="font-tome text-sm text-gilt">Hoje: {used}/{HUNT_RULES.dailyCap} pontos</p>
       <button onClick={onHunt} className="flex items-center gap-2 rounded border-2 border-gilt bg-gradient-to-b from-[#5a2615] to-[#2c0f07] px-4 py-1.5 font-tome text-sm text-gilt hover:brightness-125">
-        <Swords className="h-4 w-4" /> Entrar na caça
+        <PxIcon name="lutar" className="h-5 w-5" /> Entrar na caça
       </button>
       <p className="text-xs text-parchment/55">A caça dá pontos de habilidade, não XP. XP vem dos seus chamados (Torre) e das missões validadas.</p>
     </div>
@@ -720,7 +726,7 @@ function ShopPanel({ characterId }: { characterId: string }) {
   return (
     <div className="space-y-4">
       <p className="text-[17px] text-parchment/85">Poções para a arena. Moedas caem dos monstros dos chamados. Tudo aqui é do jogo: não vira XP nem avaliação.</p>
-      <p className="flex items-center gap-2 font-tome text-lg text-[#ffd36b]"><Coins className="h-5 w-5" /> {wallet.gold} moedas</p>
+      <p className="flex items-center gap-2 font-tome text-lg text-[#ffd36b]"><PxIcon name="moedas" className="h-6 w-6" /> {wallet.gold} moedas</p>
       <ul className="space-y-2">
         {ITEM_LIST.map((it) => (
           <li key={it.id} className="px-card flex items-center justify-between gap-3 p-1">
@@ -742,7 +748,7 @@ function ShopPanel({ characterId }: { characterId: string }) {
               disabled={wallet.gold < it.price}
               className="flex shrink-0 items-center gap-1 rounded border border-gilt/60 px-2.5 py-1 font-tome text-xs text-gilt hover:bg-white/10 disabled:opacity-40 focus:outline-none focus-visible:ring-2 focus-visible:ring-gilt"
             >
-              <Coins className="h-3.5 w-3.5" /> {it.price}
+              <PxIcon name="moeda" className="h-4 w-4" /> {it.price}
             </button>
           </li>
         ))}
@@ -764,7 +770,9 @@ function TowerPanel({ mobs, characterId, onFight, onField }: { mobs: Quest[]; ch
     const defeats = battles.filter((b) => b.questId === q.id && b.characterId === characterId && b.result === 'LOST' && !b.practice).length;
     return (
       <li key={q.id} className={`px-card flex items-center justify-between gap-3 p-1 ${isReady ? 'px-card-sel' : 'opacity-80'}`}>
-        <div className="min-w-0">
+        <div className="flex min-w-0 items-center gap-2">
+          <MonsterFace id={a.id} className="h-12 w-12" />
+          <div className="min-w-0">
           <p className="truncate font-tome text-sm font-bold text-parchment">{a.name}</p>
           <p className="truncate text-sm text-parchment/70">{q.title}</p>
           <p className="text-xs text-parchment/60">
@@ -772,11 +780,12 @@ function TowerPanel({ mobs, characterId, onFight, onField }: { mobs: Quest[]; ch
             {isReady && <span className="text-gilt"> · vale +{ticketXpValue(q)} XP</span>}
             {isReady && defeats > 0 && <span className="text-[#8affc1]"> · enfraquecido ({defeats} derrota{defeats > 1 ? 's' : ''})</span>}
           </p>
+          </div>
         </div>
         <div className="flex shrink-0 items-center gap-2">
           <span className={`rounded border px-2 py-0.5 font-tome text-xs ${diff === 'BOSS' ? 'border-[#b06be8] text-[#d3a8f5]' : 'border-gilt/50 text-gilt'}`}>{DIFFICULTY[diff]}</span>
           <button onClick={() => onFight(q.id)} className="flex items-center gap-1 rounded border border-gilt/60 px-2 py-1 font-tome text-xs text-gilt hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-gilt">
-            <Swords className="h-3.5 w-3.5" /> {isReady ? 'Enfrentar' : 'Treinar'}
+            <PxIcon name="lutar" className="h-4 w-4" /> {isReady ? 'Enfrentar' : 'Treinar'}
           </button>
         </div>
       </li>
@@ -795,7 +804,7 @@ function TowerPanel({ mobs, characterId, onFight, onField }: { mobs: Quest[]; ch
             Os monstros não atacam sozinhos: a luta começa quando você ataca um deles, e só ele reage. Cada chamado derrotado já garante o XP, mesmo se você cair depois.
           </p>
           <button onClick={onField} className="mt-2 flex items-center gap-2 rounded border-2 border-gilt bg-gradient-to-b from-[#5a2615] to-[#2c0f07] px-4 py-1.5 font-tome text-sm text-gilt hover:brightness-125">
-            <Swords className="h-4 w-4" /> Entrar no Campo dos Chamados
+            <PxIcon name="lutar" className="h-5 w-5" /> Entrar no Campo dos Chamados
           </button>
         </div>
       )}
@@ -827,7 +836,7 @@ function DialogBox({ dialog, onClose }: { dialog: Dialog; onClose: () => void })
               autoFocus={a.primary}
               className={`rounded px-3 py-1 font-tome text-xs focus:outline-none focus-visible:ring-2 focus-visible:ring-gilt ${a.primary ? 'flex items-center gap-1 border-2 border-gilt bg-gradient-to-b from-[#5a2615] to-[#2c0f07] text-gilt hover:brightness-125' : 'border border-gilt/60 text-gilt hover:bg-white/10'}`}
             >
-              {a.primary && <Swords className="h-3.5 w-3.5" />}
+              {a.primary && <PxIcon name="lutar" className="h-4 w-4" />}
               {a.label}
             </button>
           ))}
@@ -890,7 +899,7 @@ function PowerBar({ classId, level }: { classId: Parameters<typeof powersOf>[0];
               className={`px-slot relative grid h-12 w-12 place-items-center transition sm:h-14 sm:w-14 ${open ? 'hover:brightness-125' : 'opacity-55'} ${cooldown === p.id ? 'scale-95' : ''}`}
               style={open ? { boxShadow: `inset 0 0 14px ${p.color}44` } : undefined}
             >
-              {open ? <PowerIcon power={p} className="h-10 w-10" /> : <Lock className="h-4 w-4 text-parchment/50" />}
+              {open ? <PowerIcon power={p} className="h-10 w-10" /> : <PxIcon name="cadeado" className="h-5 w-5 opacity-80" />}
               <span className="absolute left-1 top-0.5 font-tome text-xs text-parchment/60">{i + 1}</span>
               {!open && <span className="absolute bottom-0.5 right-1 font-tome text-xs text-gilt/80">Nv{p.unlockLevel}</span>}
             </button>

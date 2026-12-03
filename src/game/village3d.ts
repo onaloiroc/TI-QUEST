@@ -15,7 +15,9 @@ import { LPC_COLS, LPC_H, LPC_ROWS, LPC_W, composeSheet } from './lpcComposer';
 import { creatureOfEnemy, creatureWalkSheet } from './lpcMonsters';
 import { sound } from './audio';
 import { ARCHETYPES } from '../domain/monsters';
-import { hdBanner, hdFacade, hdGround, hdRock, hdRoof, hdTavernSign, hdTree, hdWall, type WallStyle } from './hdArt';
+import { daylightAt, nowHours, type Daylight } from './dayCycle';
+import { buildAnimals, buildCrops, buildOrchard, buildProps } from './villageProps';
+import { hdBanner, hdBookSign, hdFacade, hdForgeSign, hdGround, hdPotionSign, hdRock, hdRoof, hdTavernSign, hdTree, hdWall, onHdArtLoad, type WallStyle } from './hdArt';
 import {
   CLASS_PALETTES, MOB_COLORS, TS, makeCharacterSheet, makeGlowSprite,
   makeLanternSprite, makeMobSheet, makeTileset, tileCanvas,
@@ -31,8 +33,23 @@ const KEYS: Record<string, FacingDir> = {
   ArrowUp: 'up', KeyW: 'up', ArrowDown: 'down', KeyS: 'down', ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right',
 };
 
+/**
+ * Texturas feitas de canvas do `hdArt`. A arte em pixel art do time chega por `Image`, depois que a cena já está
+ * montada: quando chega, o `hdArt` repinta os canvas e avisa aqui, e cada textura precisa ser marcada como suja
+ * para a placa de vídeo reenviar a imagem.
+ */
+const canvasTextures = new Set<THREE.CanvasTexture>();
+let watchingHdArt = false;
+
 function tex(source: HTMLCanvasElement, repeat?: [number, number]): THREE.CanvasTexture {
   const t = new THREE.CanvasTexture(source);
+  canvasTextures.add(t);
+  if (!watchingHdArt) {
+    watchingHdArt = true;
+    onHdArtLoad(() => {
+      for (const x of canvasTextures) x.needsUpdate = true;
+    });
+  }
   t.magFilter = THREE.NearestFilter;
   t.minFilter = THREE.NearestFilter;
   t.generateMipmaps = false;
@@ -47,6 +64,9 @@ function tex(source: HTMLCanvasElement, repeat?: [number, number]): THREE.Canvas
 /** 'lpc' = folha 9×9 de 64px (andar, feitiço, dano); 'proc' = folha 3×4 gerada por código; 'mob' = 2 quadros. */
 type SheetKind = 'lpc' | 'proc' | 'mob';
 type ActorView = { mesh: THREE.Mesh; texture: THREE.Texture; shadow: THREE.Mesh; label?: THREE.Sprite; labelLift?: number; kind: 'player' | 'npc' | 'mob'; sheet: SheetKind; size: number; lift: number };
+
+/** Escala dos personagens na vila: menores que antes, para a vila parecer maior (T85). */
+const CHAR_SCALE = 0.76;
 
 // Modelos 3D opcionais dos prédios (exportados do Blockbench em .glb).
 const BUILDING_MODELS = import.meta.glob<string>('../assets/models/*.glb', { eager: true, query: '?url', import: 'default' });
@@ -80,9 +100,19 @@ export class Village3D {
   private hiddenByOverlay = false;
   private frameDt = 0;
   private walkPhase = new Map<string, number>();
+  private movedAt = new Map<string, number>();
   private stepT = 0;
   private tiltShift: TiltShiftEffect | null = null;
   private moon!: THREE.DirectionalLight;
+  /* Dia e noite pelo horário real (dayCycle.ts): o que muda com a luz do dia */
+  private hemi!: THREE.HemisphereLight;
+  /** 0 = noite, 1 = dia cheio. */
+  daylight = 0;
+  private dayCheckT = 0;
+  private nightOnly: THREE.Object3D[] = [];
+  private windowMats: THREE.MeshStandardMaterial[] = [];
+  /** Prédios que ficam transparentes quando o herói passa atrás deles (a câmera olha do sul). */
+  private occluders: { g: THREE.Group; x1: number; x2: number; y1: number; y2: number; k: number }[] = [];
   private fpsSamples: number[] = [];
   private qualityLocked = false;
 
@@ -122,6 +152,20 @@ export class Village3D {
     this.world.onPlayerChange = () => this.updateHint();
     this.world.onArrive = (pos) => this.emitInteract(pos);
     this.disposers.push(gameBus.on('cast', ({ color }) => this.castPower(color)));
+    // Só no modo de teste: atalho para fotografar a vila (teletransporta o herói para uma casa livre)
+    if (import.meta.env.VITE_MODO_TESTE === '1') {
+      (window as unknown as { __tiquestVila: unknown }).__tiquestVila = {
+        teleport: (x: number, y: number) => {
+          const a = this.world.get(PLAYER);
+          if (!a) return;
+          a.pos = { x, y };
+          a.from = { x, y };
+          a.progress = 1;
+          a.path = [];
+          this.camTarget.set(x + 0.5, 0, y + 0.5);
+        },
+      };
+    }
     this.disposers.push(gameBus.on('input', (on) => {
       this.inputEnabled = on;
       if (!on) this.held = [];
@@ -141,7 +185,8 @@ export class Village3D {
     s.fog = new THREE.Fog('#1b1d3f', 28, 70);
 
     // Luz noturna: céu azulado, lua fria e brilho quente das lanternas.
-    s.add(new THREE.HemisphereLight('#7c86d8', '#2b2018', 0.9));
+    this.hemi = new THREE.HemisphereLight('#7c86d8', '#2b2018', 0.9);
+    s.add(this.hemi);
     const moon = new THREE.DirectionalLight('#aab8ff', 1.25);
     this.moon = moon;
     moon.position.set(map.width / 2 - 14, 30, map.height / 2 + 18);
@@ -166,6 +211,11 @@ export class Village3D {
 
     for (const st of map.structures) this.buildStructure(st);
     this.buildTrees();
+    // Vida da vila em voxel: plantação, pomar, objetos de rua e bichos (villageProps.ts)
+    buildCrops(map, s);
+    buildOrchard(map, s);
+    for (const { g, p } of buildProps(map, s, this.animated)) this.occluders.push({ g, x1: p.x - 1.1, x2: p.x + p.w + 1.1, y1: p.y - 3.5, y2: p.y + p.h - 1, k: 1 });
+    buildAnimals(map, s, this.animated);
     this.buildFences();
     this.buildRocks();
     this.buildBridge();
@@ -237,7 +287,7 @@ export class Village3D {
     // Prédio gerado por código: caixa com fachada pintada + telhado de duas águas (ou cone na torre).
     const tower = st.wallRows >= 5;
     const rows = tower ? st.wallRows : st.wallRows + 1;
-    const style: WallStyle = tower ? 'tower' : st.placeId === 'taverna' ? 'timber' : 'stone';
+    const style: WallStyle = tower ? 'tower' : st.placeId === 'taverna' || st.placeId === 'botica' ? 'timber' : 'stone';
     const facade = hdFacade(st.w, rows, st.door.x - st.x, style);
     const wallTile = hdWall(style);
     const side = new THREE.MeshStandardMaterial({ map: tex(wallTile, [depth, rows]), roughness: 0.95 });
@@ -245,6 +295,7 @@ export class Village3D {
     const front = new THREE.MeshStandardMaterial({
       map: tex(facade.color), emissiveMap: tex(facade.glow), emissive: new THREE.Color(2.2, 1.6, 0.8), roughness: 0.9,
     });
+    this.windowMats.push(front);
     const roofColor = st.roof === TILE.ROOF_RED ? 'red' : st.roof === TILE.ROOF_BLUE ? 'blue' : st.roof === TILE.ROOF_PURPLE ? 'purple' : 'stone';
     const roofMat = new THREE.MeshStandardMaterial({ map: tex(hdRoof(roofColor), [1, 1]), roughness: 0.85 });
     roofMat.map!.wrapS = roofMat.map!.wrapT = THREE.RepeatWrapping;
@@ -276,6 +327,14 @@ export class Village3D {
       roof.position.set(0, rows, 0);
       roof.castShadow = true;
       g.add(roof);
+      if (st.placeId === 'ferreiro') {
+        // Chaminé larga da fornalha, com fumaça subindo
+        const chimney = new THREE.Mesh(new THREE.BoxGeometry(0.9, 2, 0.9), side);
+        chimney.position.set(-st.w / 2 + 1.1, rows + hr * 0.7, -depth / 4);
+        chimney.castShadow = true;
+        g.add(chimney);
+        this.smoke(g, chimney.position.x, rows + hr * 0.7 + 1.1, chimney.position.z, '#5a5550');
+      }
       if (st.placeId === 'taverna') {
         const chimney = new THREE.Mesh(new THREE.BoxGeometry(0.5, 1.2, 0.5), side);
         chimney.position.set(st.w / 2 - 1.2, rows + hr * 0.75, -depth / 4);
@@ -293,13 +352,6 @@ export class Village3D {
           cap.castShadow = true;
           g.add(turret, cap);
         }
-      }
-      if (st.placeId === 'biblioteca') {
-        // Livro aberto sobre a porta.
-        const book = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.9, 0.12), new THREE.MeshStandardMaterial({ color: '#efe1bf', emissive: new THREE.Color(1.4, 1.1, 0.6), emissiveIntensity: 0.6 }));
-        book.position.set(st.door.x - st.x - st.w / 2 + 0.5, rows - 0.15, depth / 2 + 0.12);
-        book.rotation.x = -0.15;
-        g.add(book);
       }
     }
     // Placas e estandartes na fachada.
@@ -320,13 +372,113 @@ export class Village3D {
       this.animated.push((time) => { sign.rotation.x = Math.sin(time * 1.3) * 0.08; });
     }
     if (st.placeId === 'academia') for (const dx of [-1.5, 1.5]) decal(hdBanner('#5b3a8a'), 0.55, 1.4, doorX + dx, rows - 1.05);
-    if (st.placeId === 'biblioteca') for (const dx of [-1.5, 1.5]) decal(hdBanner('#2f4f8f', '#e8e1c8'), 0.5, 1.25, doorX + dx, rows - 1.1);
+    if (st.placeId === 'biblioteca') {
+      for (const dx of [-1.5, 1.5]) decal(hdBanner('#2f4f8f', '#e8e1c8'), 0.5, 1.25, doorX + dx, rows - 1.1);
+      // Antes era uma caixa branca acesa sobre a porta, que na tela virava um borrão sem desenho.
+      const sign = decal(hdBookSign(), 1.2, 0.9, doorX, rows - 0.85, 0.25);
+      sign.position.z += 0.25;
+      this.animated.push((time) => { sign.rotation.x = Math.sin(time * 1.25 + 3) * 0.07; });
+    }
     if (st.placeId === 'torre') decal(hdBanner('#8e2a1f'), 0.6, 1.5, doorX, rows - 1.3);
+    if (st.placeId === 'ferreiro') {
+      const sign = decal(hdForgeSign(), 1.1, 0.82, doorX + 1.3, rows - 0.9, 0.25);
+      sign.position.z += 0.25;
+      this.animated.push((time) => { sign.rotation.x = Math.sin(time * 1.1 + 1) * 0.07; });
+      // Fornalha acesa ao lado da porta: brilho alaranjado que pulsa e faíscas da bigorna
+      const forge = new THREE.PointLight('#ff7a2a', 10, 6, 1.6);
+      forge.position.set(doorX - 1.4, 0.8, front2 + 0.6);
+      g.add(forge);
+      const anvil = new THREE.Group();
+      const top = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.18, 0.3), new THREE.MeshStandardMaterial({ color: '#545c6e', metalness: 0.6, roughness: 0.4 }));
+      top.position.y = 0.48;
+      const foot = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.4, 0.24), new THREE.MeshStandardMaterial({ color: '#3a3f4b', metalness: 0.5, roughness: 0.6 }));
+      foot.position.y = 0.2;
+      anvil.add(top, foot);
+      anvil.position.set(doorX - 1.4, 0, front2 + 0.7);
+      anvil.traverse((o) => { o.castShadow = true; });
+      g.add(anvil);
+      this.animated.push((time) => { forge.intensity = (this.daylight > 0.5 ? 6 : 10) + Math.sin(time * 9) * 1.2 + Math.sin(time * 23) * 0.8; });
+    }
+    if (st.placeId === 'botica') {
+      const sign = decal(hdPotionSign(), 1.1, 0.82, doorX + 1.3, rows - 0.9, 0.25);
+      sign.position.z += 0.25;
+      this.animated.push((time) => { sign.rotation.x = Math.sin(time * 1.2 + 2) * 0.07; });
+      for (const dx of [-1.8, 1.8]) decal(hdBanner('#2f5a3a', '#ff6b81'), 0.45, 1.1, doorX + dx, rows - 1.05);
+    }
 
     g.position.set(st.x + st.w / 2, 0, st.y + depth / 2);
     g.traverse((o) => { o.userData.place = st.placeId; });
+    // Só quando o herói está ATRÁS (ao norte da porta): na frente o prédio fica sólido
+    this.occluders.push({ g, x1: st.x - 1.1, x2: st.x + st.w + 1.1, y1: st.y - 3.5, y2: st.y + depth - 1.5, k: 1 });
     this.clickables.push(g);
     this.scene.add(g);
+  }
+
+  /**
+   * Luz do céu pela hora real: céu e névoa, luz ambiente, lua que vira sol, janelas acesas e lampiões só de noite,
+   * vagalumes e lanternas flutuantes só de noite.
+   */
+  applyDaylight(d: Daylight) {
+    this.daylight = d.light;
+    const mix = (night: string, day: string, dusk: string) => {
+      const c = new THREE.Color(night).lerp(new THREE.Color(day), d.light);
+      return c.lerp(new THREE.Color(dusk), d.glow * 0.65);
+    };
+    const s = this.scene;
+    (s.background as THREE.Color).copy(mix('#141632', '#8fc6f2', '#e88a5a'));
+    if (s.fog instanceof THREE.Fog) s.fog.color.copy(mix('#1b1d3f', '#b8dcf5', '#d98a66'));
+    this.hemi.color.copy(mix('#7c86d8', '#eaf4ff', '#ffc08a'));
+    this.hemi.groundColor.copy(mix('#2b2018', '#6a5a3e', '#5a3a2a'));
+    this.hemi.intensity = 0.9 + d.light * 0.9;
+    this.moon.color.copy(mix('#aab8ff', '#fff3dc', '#ffb070'));
+    this.moon.intensity = 1.25 + d.light * 1.6;
+    for (const m of this.windowMats) m.emissiveIntensity = 0.25 + (1 - d.light) * 0.75;
+    for (const o of this.nightOnly) o.visible = d.light < 0.55;
+  }
+
+  /** Herói atrás de um prédio: o prédio fica translúcido (volta ao normal quando ele sai). */
+  private fadeOccluders(dt: number) {
+    const p = this.world.renderPos(PLAYER);
+    const px = p.x + 0.5;
+    const py = p.y + 0.5;
+    for (const o of this.occluders) {
+      const behind = px > o.x1 && px < o.x2 && py > o.y1 && py < o.y2;
+      const want = behind ? 0.3 : 1;
+      if (Math.abs(o.k - want) < 0.01) continue;
+      o.k += (want - o.k) * Math.min(1, dt * 8);
+      if (Math.abs(o.k - want) < 0.01) o.k = want;
+      o.g.traverse((m) => {
+        const mesh = m as THREE.Mesh;
+        if (!mesh.isMesh) return;
+        for (const mat of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
+          const sm = mat as THREE.MeshStandardMaterial;
+          sm.transparent = o.k < 1 || sm.alphaTest > 0;
+          sm.opacity = o.k;
+          sm.depthWrite = o.k >= 1;
+        }
+      });
+    }
+  }
+
+  /** Fumaça de chaminé: sopros cinza que sobem, crescem e somem. */
+  private smoke(parent: THREE.Object3D, x: number, y: number, z: number, color: string) {
+    const puffTex = tex(makeGlowSprite(color));
+    const puffs: THREE.Sprite[] = [];
+    for (let i = 0; i < 7; i++) {
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: puffTex, transparent: true, depthWrite: false, opacity: 0.5 }));
+      sp.userData.phase = i / 7;
+      puffs.push(sp);
+      parent.add(sp);
+    }
+    this.animated.push((time) => {
+      for (const sp of puffs) {
+        const k = (time * 0.18 + sp.userData.phase) % 1;
+        sp.position.set(x + Math.sin(k * 5 + sp.userData.phase * 9) * 0.25 + k * 0.6, y + k * 3, z);
+        const s = 0.4 + k * 1.3;
+        sp.scale.set(s, s, 1);
+        (sp.material as THREE.SpriteMaterial).opacity = 0.45 * (1 - k) * Math.min(1, k * 6);
+      }
+    });
   }
 
   private instanced(geo: THREE.BufferGeometry, mat: THREE.Material, items: THREE.Matrix4[], shadow = true) {
@@ -460,9 +612,14 @@ export class Village3D {
 
   private buildLights() {
     const lampGlow = tex(makeGlowSprite('#ffb347'));
-    for (const place of this.data.map.places) {
-      const x = place.door.x + 1.5;
-      const z = place.door.y + 1.35;
+    // Um lampião na porta de cada lugar e os postes soltos da rua (`map.lamps`).
+    const spots = [
+      ...this.data.map.places.map((p) => ({ x: p.door.x + 1.5, z: p.door.y + 1.35 })),
+      ...this.data.map.lamps.map((l) => ({ x: l.x + 0.5, z: l.y + 0.5 })),
+    ];
+    for (const spot of spots) {
+      const x = spot.x;
+      const z = spot.z;
       const post = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.07, 1.5, 6), new THREE.MeshStandardMaterial({ color: '#2b2118' }));
       post.position.set(x, 0.75, z);
       post.castShadow = true;
@@ -474,8 +631,10 @@ export class Village3D {
       const light = new THREE.PointLight('#ffb062', 9, 8, 1.7);
       light.position.set(x, 1.7, z);
       this.scene.add(post, lamp, halo, light);
+      this.nightOnly.push(halo);
       const seed = x * 3.3 + z;
-      this.animated.push((time) => { light.intensity = 8.2 + Math.sin(time * 7 + seed) * 0.6 + Math.sin(time * 13 + seed) * 0.4; });
+      // Lampiões acendem ao anoitecer e apagam de dia
+      this.animated.push((time) => { light.intensity = (1 - this.daylight) * (8.2 + Math.sin(time * 7 + seed) * 0.6 + Math.sin(time * 13 + seed) * 0.4); });
     }
   }
 
@@ -510,6 +669,7 @@ export class Village3D {
       map: tex(makeGlowSprite('#d9ff7a')), color: new THREE.Color(2.2, 2.6, 1.1), size: 0.22, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
     }));
     this.scene.add(fireflies);
+    this.nightOnly.push(fireflies, ...lanterns);
     this.animated.push((time, dt) => {
       for (const sp of lanterns) {
         sp.position.y += sp.userData.speed * dt;
@@ -566,13 +726,13 @@ export class Village3D {
     const look = (appearance: Appearance | undefined, classId: string, label: string | undefined, id: string) => {
       const kind = id === PLAYER ? 'player' : 'npc';
       if (!appearance) {
-        addView(id, kind, sheet(classId, () => makeCharacterSheet(CLASS_PALETTES[classId] ?? CLASS_PALETTES.default!)), 3, 4, 1.25, label);
+        addView(id, kind, sheet(classId, () => makeCharacterSheet(CLASS_PALETTES[classId] ?? CLASS_PALETTES.default!)), 3, 4, 1.25 * CHAR_SCALE, label);
         return;
       }
       const target = document.createElement('canvas');
       target.width = LPC_W;
       target.height = LPC_H;
-      addView(id, kind, target, LPC_COLS, LPC_ROWS, 2.1, label, true);
+      addView(id, kind, target, LPC_COLS, LPC_ROWS, 2.1 * CHAR_SCALE, label, true);
       const paint = (a: Appearance) =>
         composeSheet(a)
           .then((ready) => {
@@ -624,7 +784,7 @@ export class Village3D {
       const target = document.createElement('canvas');
       target.width = LPC_W;
       target.height = LPC_H;
-      this.addView(id, 'mob', target, LPC_COLS, LPC_ROWS, diff === 'BOSS' ? 2.9 : 2.3, label, true);
+      this.addView(id, 'mob', target, LPC_COLS, LPC_ROWS, (diff === 'BOSS' ? 2.9 : 2.3) * CHAR_SCALE, label, true);
       creatureWalkSheet(creatureOfEnemy({ kind: 'boss', archetype: ARCHETYPES[mob.archetype] }))
         .then((sheet) => {
           if (!sheet || !this.views.has(id)) return;
@@ -632,7 +792,7 @@ export class Village3D {
           this.views.get(id)!.texture.needsUpdate = true;
         })
         .catch(() => undefined);
-    } else this.addView(id, 'mob', this.sheet(`mob_${diff}`, () => makeMobSheet(MOB_COLORS[diff]!)), 2, 1, 1.05, label);
+    } else this.addView(id, 'mob', this.sheet(`mob_${diff}`, () => makeMobSheet(MOB_COLORS[diff]!)), 2, 1, 1.05 * CHAR_SCALE, label);
     const v = this.views.get(id)!;
     v.labelLift = (i % 3) * 0.45;
     if (asleep) {
@@ -709,7 +869,10 @@ export class Village3D {
       const bob = v.sheet === 'mob' ? Math.abs(Math.sin(time * 3 + x)) * 0.06 : 0;
       v.mesh.position.set(x, size / 2 + v.lift + bob, z);
       v.shadow.position.set(x, 0.02, z + 0.05);
-      const moving = a.progress < 1;
+      // Entre uma casa e a próxima o passo chega a 1 por um instante: com folga de 0,1 s o pé não pisca no meio
+      // de uma caminhada contínua
+      if (a.progress < 1) this.movedAt.set(id, time);
+      const moving = time - (this.movedAt.get(id) ?? -9) < 0.1;
       // Passos do herói na vila
       if (id === PLAYER && moving) {
         this.stepT -= this.frameDt;
@@ -856,15 +1019,22 @@ export class Village3D {
       this.updateHint();
     }
     this.frameDt = dt;
+    this.fadeOccluders(dt);
+    this.dayCheckT -= dt;
+    if (this.dayCheckT <= 0) {
+      this.dayCheckT = 5;
+      this.applyDaylight(daylightAt(nowHours()));
+    }
     this.syncActors(time);
     for (const f of [...this.animated]) f(time, dt);
 
     // Câmera: segue o herói com suavidade, em ângulo de diorama.
     const p = this.world.renderPos(PLAYER);
     const { width, height } = this.data.map;
-    const goal = new THREE.Vector3(THREE.MathUtils.clamp(p.x + 0.5, 6, width - 6), 0, THREE.MathUtils.clamp(p.y + 0.5, 4, height - 3));
+    // Perto da borda sul a câmera para antes: a fileira de árvores da frente não cobre o herói
+    const goal = new THREE.Vector3(THREE.MathUtils.clamp(p.x + 0.5, 6, width - 6), 0, THREE.MathUtils.clamp(p.y + 0.5, 4, height - 6));
     this.camTarget.lerp(goal, 1 - Math.pow(0.0015, dt));
-    const dist = this.camera.aspect < 1 ? 25 : 19;
+    const dist = this.camera.aspect < 1 ? 26 : 20;
     this.camera.position.set(this.camTarget.x, this.camTarget.y + Math.sin(PITCH) * dist, this.camTarget.z + Math.cos(PITCH) * dist);
     this.camera.lookAt(this.camTarget.x, 0.6, this.camTarget.z);
 
@@ -949,7 +1119,10 @@ export class Village3D {
       m.geometry?.dispose();
       const mats = Array.isArray(m.material) ? m.material : m.material ? [m.material] : [];
       for (const mat of mats) {
-        for (const v of Object.values(mat)) if (v instanceof THREE.Texture) v.dispose();
+        for (const v of Object.values(mat)) if (v instanceof THREE.Texture) {
+          if (v instanceof THREE.CanvasTexture) canvasTextures.delete(v);
+          v.dispose();
+        }
         mat.dispose();
       }
     });

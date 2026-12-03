@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent, type ReactNode } from 'react';
-import { Coins, Footprints, Lock, Pause, Play, Swords, Wind } from 'lucide-react';
-import { canCast, canRoll, createArena, createHunt, mergeExtra, nearestEnemy, step, type ArenaEvent, type ArenaInput, type ArenaState } from '../domain/arena';
+import { snapshot, withLerp, type Snapshot } from '../game/interp';
+import PxIcon, { type PxIconName } from '../components/PxIcon';
+import { canCast, canRoll, createArena, createHunt, mergeExtra, nearestEnemy, RULES, step, type ArenaEvent, type ArenaInput, type ArenaState } from '../domain/arena';
 import { sound } from '../game/audio';
 import { CREATURE_VOICE, creatureOfEnemy } from '../game/lpcMonsters';
 import SoundToggle from '../components/SoundToggle';
@@ -16,6 +17,8 @@ import type { Character, Quest } from '../domain/types';
 import PowerIcon from '../components/PowerIcon';
 import WeaponIcon from '../components/WeaponIcon';
 import ItemIcon from '../components/ItemIcon';
+import MonsterFace from '../components/MonsterFace';
+import Ribbon from '../components/Ribbon';
 import { RARITY_COLOR, RARITY_LABEL, equippedWeapon, weaponStats } from '../domain/weapons';
 import { ArenaRenderer } from '../game/arenaRenderer';
 import { BattleVfx } from '../game/battleVfx';
@@ -30,11 +33,14 @@ const TOUCH = typeof window !== 'undefined' && !!window.matchMedia?.('(pointer: 
 const today = () => new Date().toISOString().slice(0, 10);
 
 type Hud = {
-  hp: number; maxHp: number; mana: number; maxMana: number; shield: number;
+  hp: number; maxHp: number; mana: number; maxMana: number; shield: number; stamina: number; maxStamina: number; tiredAt: number;
   cds: Record<string, number>; items: Record<ItemId, number>; gold: number;
   bossHp: number; bossMax: number; t: number;
   hunt?: { earned: number; capLeft: number; progress: number; kills: number; elites: number; tickets: number };
 };
+
+/** Quando o jogador tentou esquivar sem vigor (a barra pisca). */
+const tiredAt = { t: -9 };
 
 const hudOf = (s: ArenaState): Hud => {
   const boss = s.enemies.find((e) => e.kind === 'boss');
@@ -42,6 +48,7 @@ const hudOf = (s: ArenaState): Hud => {
   for (const id of s.hero.powerIds) cds[id] = Math.max(0, (s.hero.cooldowns[id] ?? 0) - s.t);
   return {
     hp: Math.ceil(s.hero.hp), maxHp: s.hero.maxHp, mana: Math.floor(s.hero.mana), maxMana: s.hero.maxMana,
+    stamina: Math.floor(s.hero.stamina), maxStamina: s.hero.maxStamina, tiredAt: tiredAt.t,
     shield: s.hero.shieldUntil > s.t ? Math.round(s.hero.shield) : 0, cds, items: { ...s.hero.items }, gold: s.loot.gold,
     bossHp: boss ? Math.ceil(boss.hp) : 0, bossMax: boss?.maxHp ?? 1, t: s.t,
     hunt: s.hunt ? { earned: s.hunt.earned, capLeft: s.hunt.capLeft, progress: s.hunt.progress, kills: s.hunt.kills.common, elites: s.hunt.kills.elite, tickets: s.hunt.kills.ticket } : undefined,
@@ -222,6 +229,8 @@ export default function ArenaScreen({ quest, tickets = [], field = false, charac
     let last = performance.now();
     let acc = 0;
     let hudT = 0;
+    // Posições antes do último passo: o desenho fica entre elas e as atuais (movimento liso em telas de 120/144 Hz)
+    let prev: Snapshot | null = null;
     const loop = (now: number) => {
       raf = requestAnimationFrame(loop);
       const frame = Math.min(0.1, (now - last) / 1000);
@@ -232,6 +241,7 @@ export default function ArenaScreen({ quest, tickets = [], field = false, charac
         while (acc >= DT) {
           acc -= DT;
           const inp = buildInput(renderer);
+          prev = snapshot(s);
           const events = step(s, inp, DT);
           pending.current = { cast: null, item: null, dodge: false };
           if (events.length) handleEvents(events, s, renderer, fx);
@@ -243,7 +253,7 @@ export default function ArenaScreen({ quest, tickets = [], field = false, charac
           setHud(hudOf(s));
         }
       }
-      renderer.render(s, now);
+      withLerp(s, pausedRef.current || s.phase !== 'fight' ? null : prev, acc / DT, () => renderer.render(s, now));
       // Tremor: deslocamento = trauma² × ruído suave; só no desenho.
       trauma.current = Math.max(0, trauma.current - frame * 1.6);
       const t2 = trauma.current * trauma.current;
@@ -337,6 +347,10 @@ export default function ArenaScreen({ quest, tickets = [], field = false, charac
         break;
       case 'roll':
         sound.play('dodge', { vol: 0.5 });
+        break;
+      case 'tired':
+        tiredAt.t = s.t;
+        sound.play('hurt', { vol: 0.25, rate: 1.6 });
         break;
       case 'perfect':
         sound.play('bell', { vol: 0.6, rate: 1.3 });
@@ -651,7 +665,7 @@ export default function ArenaScreen({ quest, tickets = [], field = false, charac
 
       {/* Chefe (Torre) ou placar da caça */}
       {hunting && hud?.hunt && (
-        <div className="pointer-events-none absolute inset-x-0 top-0 flex justify-center px-3 pt-2" style={{ paddingTop: 'max(8px, env(safe-area-inset-top))' }}>
+        <div className="pointer-events-none absolute inset-x-0 top-0 flex justify-center px-3 pt-2 sm:pl-[calc(min(46vw,260px)+1.5rem)] sm:pr-[5.5rem]" style={{ paddingTop: 'max(8px, env(safe-area-inset-top))' }}>
           <div className="hud-frame w-full max-w-xl px-3 py-1.5">
             <div className="flex items-baseline justify-between gap-2">
               <p className="truncate font-tome text-sm font-bold">{field ? `Campo dos Chamados · ${hud.hunt.tickets}/${stateRef.current?.hunt?.field?.total ?? 0}` : 'Campos de Caça'}</p>
@@ -665,8 +679,9 @@ export default function ArenaScreen({ quest, tickets = [], field = false, charac
         </div>
       )}
       {monster && quest && (
-      <div className="pointer-events-none absolute inset-x-0 top-0 flex justify-center px-3 pt-2" style={{ paddingTop: 'max(8px, env(safe-area-inset-top))' }}>
-        <div className="hud-frame w-full max-w-xl px-3 py-1.5">
+      <div className="pointer-events-none absolute inset-x-0 top-0 flex justify-center px-3 pt-2 sm:pl-[calc(min(46vw,260px)+1.5rem)] sm:pr-[5.5rem]" style={{ paddingTop: 'max(8px, env(safe-area-inset-top))' }}>
+        <div className="hud-frame flex w-full max-w-xl items-center gap-2 px-3 py-1.5">
+          <div className="min-w-0 flex-1">
           <div className="flex items-baseline justify-between gap-2">
             <p className="truncate font-tome text-sm font-bold">{monster.archetype.name}</p>
             <span className="shrink-0 font-tome text-xs text-gilt">{DIFFICULTY_LABEL[quest.difficulty]}{practice ? ' · treino' : ''}</span>
@@ -680,6 +695,8 @@ export default function ArenaScreen({ quest, tickets = [], field = false, charac
             {ticket === 'pronto' && !practice ? ` · vale +${xpValue} XP` : ticket === 'aberto' ? ' · em andamento (treino)' : ticket === 'coletado' ? ' · XP já coletado' : ''}
             {hpMult < 1 && ` · enfraquecido (${Math.round(hpMult * 100)}% da vida)`}
           </p>
+          </div>
+          <MonsterFace id={monster.archetype.id} className="h-10 w-10" />
         </div>
       </div>
       )}
@@ -694,9 +711,10 @@ export default function ArenaScreen({ quest, tickets = [], field = false, charac
               <p className="truncate text-xs" style={{ color: RARITY_COLOR[weapon.rarity] }} title={`${cls.name} · ${weapon.name} (${RARITY_LABEL[weapon.rarity]})`}>{weapon.name}</p>
             </div>
           </div>
-          <Bar label="Vida" value={hud?.hp ?? 0} max={hud?.maxHp ?? 1} extra={hud?.shield ?? 0} color={hpPct < 0.3 ? 'from-[#ff2a2a] to-[#ff6b6b]' : 'from-[#2f9d5a] to-[#8affc1]'} />
-          <Bar label="Mana" value={hud?.mana ?? 0} max={hud?.maxMana ?? 1} color="from-[#2a5bd7] to-[#7fb2ff]" />
-          <p className="mt-1 flex items-center gap-1 text-xs text-[#ffd36b]"><Coins className="h-3.5 w-3.5" aria-hidden /> {practice ? 'treino (sem saque)' : `+${hud?.gold ?? 0} nesta luta`}</p>
+          <Bar label="Vida" icon="vida" fill="hp" value={hud?.hp ?? 0} max={hud?.maxHp ?? 1} extra={hud?.shield ?? 0} low={hpPct < 0.3} />
+          <Bar label="Mana" icon="mana" fill="mana" value={hud?.mana ?? 0} max={hud?.maxMana ?? 1} />
+          <Bar label="Vigor" icon="esquiva" fill="stamina" value={hud?.stamina ?? 0} max={hud?.maxStamina ?? 1} low={(hud?.stamina ?? 0) < RULES.rollStamina} flash={!!hud && hud.t - hud.tiredAt < 0.6} hint="esquiva" />
+          <p className="mt-1 flex items-center gap-1 text-xs text-[#ffd36b]"><PxIcon name="moeda" className="h-4 w-4" /> {practice ? 'treino (sem saque)' : `+${hud?.gold ?? 0} nesta luta`}</p>
         </div>
       </div>
 
@@ -707,7 +725,7 @@ export default function ArenaScreen({ quest, tickets = [], field = false, charac
             key={it.id}
             onClick={() => drinkBtn(it.id)}
             disabled={!hud || hud.items[it.id] <= 0}
-            className="hud-frame relative flex h-11 w-11 items-center justify-center !rounded-md disabled:opacity-40 sm:h-12 sm:w-12"
+            className="px-slot relative flex h-11 w-11 items-center justify-center disabled:opacity-40 sm:h-12 sm:w-12"
             title={`${it.name}: ${it.effect} (tecla ${it.key})`}
             aria-label={`${it.name}, ${hud?.items[it.id] ?? 0} na bolsa`}
           >
@@ -716,8 +734,8 @@ export default function ArenaScreen({ quest, tickets = [], field = false, charac
             {!TOUCH && <span className="absolute left-1 top-0 font-tome text-xs text-parchment/50">{it.key}</span>}
           </button>
         ))}
-        <button onClick={() => setPaused(true)} className="hud-frame mt-1 grid h-11 w-11 place-items-center !rounded-md sm:h-12 sm:w-12" aria-label="Pausar">
-          <Pause className="h-5 w-5 text-gilt" />
+        <button onClick={() => setPaused(true)} className="px-slot mt-1 grid h-11 w-11 place-items-center sm:h-12 sm:w-12" aria-label="Pausar">
+          <PxIcon name="pausa" className="h-6 w-6" />
         </button>
         <SoundToggle className="mt-1 !h-11 !w-11 sm:!h-12 sm:!w-12" />
       </div>
@@ -750,7 +768,7 @@ export default function ArenaScreen({ quest, tickets = [], field = false, charac
             className={`grid h-14 w-14 shrink-0 place-items-center self-end rounded-full border-2 border-[#cfd8e3]/70 bg-black/50 ${s && !canRoll(s) ? 'opacity-50' : ''}`}
             aria-label="Esquivar"
           >
-            <Wind className="h-6 w-6 text-[#cfd8e3]" />
+            <PxIcon name="esquiva" className="h-7 w-7" />
           </button>
         )}
         {TOUCH && (
@@ -787,10 +805,10 @@ export default function ArenaScreen({ quest, tickets = [], field = false, charac
           <p className="mt-2 text-sm text-parchment/75">{hunting ? 'Voltar guarda os pontos, moedas e itens desta caçada.' : 'Fugir não tira nada; o monstro continua rondando a Torre.'}</p>
           <div className="mt-4 flex justify-center gap-2">
             <button onClick={flee} className="flex items-center gap-1 rounded border border-gilt/60 px-4 py-1.5 font-tome text-sm text-gilt hover:bg-white/10">
-              <Footprints className="h-4 w-4" /> {hunting ? 'Voltar à vila' : 'Fugir'}
+              <PxIcon name="esquiva" className="h-4 w-4" /> {hunting ? 'Voltar à vila' : 'Fugir'}
             </button>
             <button onClick={() => setPaused(false)} autoFocus className="flex items-center gap-1 rounded border-2 border-gilt bg-gradient-to-b from-[#5a2615] to-[#2c0f07] px-4 py-1.5 font-tome text-sm text-gilt hover:brightness-125">
-              <Play className="h-4 w-4" /> Continuar
+              <PxIcon name="play" className="h-4 w-4" /> Continuar
             </button>
           </div>
         </Overlay>
@@ -800,7 +818,8 @@ export default function ArenaScreen({ quest, tickets = [], field = false, charac
         <Overlay>
           {result.hunt ? (
             <>
-              <p className="font-tome text-3xl font-bold text-gilt">{result.res === 'LOST' ? 'Você caiu' : result.res === 'WON' && field ? 'Campo limpo!' : 'Caçada encerrada'}</p>
+              <Ribbon win={result.res !== 'LOST'}>{result.res === 'LOST' ? 'Você caiu' : result.res === 'WON' && field ? 'Campo limpo!' : 'Encerrada'}</Ribbon>
+              <p className="mt-1 font-tome text-sm text-parchment/70">{result.res === 'LOST' ? 'A caçada acabou aqui.' : result.res === 'WON' && field ? 'Nenhum chamado de pé.' : 'Caçada encerrada.'}</p>
               {field && <p className="mt-2 font-tome text-2xl font-bold text-[#8affc1]">+{result.xp ?? 0} XP</p>}
               {field && <p className="text-sm text-parchment/80">{result.hunt.tickets} de {result.hunt.total ?? 0} chamados derrotados</p>}
               <p className="mt-2 text-[17px]"><b className="text-gilt">+{result.hunt.earned} pontos de habilidade</b> para distribuir em Skills.</p>
@@ -808,7 +827,7 @@ export default function ArenaScreen({ quest, tickets = [], field = false, charac
             </>
           ) : (
             <>
-              <p className={`font-tome text-3xl font-bold ${result.res === 'WON' ? 'text-gilt' : 'text-[#ff9f6b]'}`}>{result.res === 'WON' ? 'Vitória!' : 'Derrota'}</p>
+              <Ribbon win={result.res === 'WON'}>{result.res === 'WON' ? 'Vitória!' : 'Derrota'}</Ribbon>
               <p className="mt-2 text-[17px]">{result.res === 'WON' ? `${monster?.archetype.name} foi derrotado.` : `${monster?.archetype.name} venceu desta vez.`}</p>
               {!!result.xp && <p className="mt-2 font-tome text-2xl font-bold text-[#8affc1]">+{result.xp} XP</p>}
             </>
@@ -818,7 +837,7 @@ export default function ArenaScreen({ quest, tickets = [], field = false, charac
           ) : (
             <div className="mt-3 rounded border border-gilt/30 bg-black/25 px-3 py-2 text-sm">
               <p className="font-tome text-xs uppercase tracking-widest text-gilt">Saque</p>
-              <p className="mt-1 flex items-center justify-center gap-1 text-[#ffd36b]"><Coins className="h-4 w-4" /> {result.loot.gold} moedas</p>
+              <p className="mt-1 flex items-center justify-center gap-1 text-[#ffd36b]"><PxIcon name="moedas" className="h-5 w-5" /> {result.loot.gold} moedas</p>
               {Object.entries(result.loot.items).filter(([, n]) => n).map(([id, n]) => (
                 <p key={id} style={{ color: ITEMS[id as ItemId].color }}>+{n} {ITEMS[id as ItemId].name}</p>
               ))}
@@ -845,7 +864,7 @@ export default function ArenaScreen({ quest, tickets = [], field = false, charac
           <div className="mt-4 flex justify-center gap-2">
 {!(field && result.res === 'WON') && (
             <button onClick={() => { setRound((r) => r + 1); setPaused(false); }} className="flex items-center gap-1 rounded border border-gilt/60 px-4 py-1.5 font-tome text-sm text-gilt hover:bg-white/10">
-              <Swords className="h-4 w-4" /> {hunting ? 'Caçar de novo' : 'Lutar de novo'}
+              <PxIcon name="lutar" className="h-4 w-4" /> {hunting ? 'Caçar de novo' : 'Lutar de novo'}
             </button>
             )}
             <button onClick={() => onExit(result.res)} autoFocus className="rounded border-2 border-gilt bg-gradient-to-b from-[#5a2615] to-[#2c0f07] px-4 py-1.5 font-tome text-sm text-gilt hover:brightness-125">
@@ -860,14 +879,30 @@ export default function ArenaScreen({ quest, tickets = [], field = false, charac
 
 const clampJoy = (v: number) => Math.max(-36, Math.min(36, v));
 
-function Bar({ label, value, max, color, extra = 0 }: { label: string; value: number; max: number; color: string; extra?: number }) {
+const BAR_IMG = import.meta.glob<string>('../assets/ui/gpt_bar_*.png', { eager: true, query: '?url', import: 'default' });
+const bar = (n: string) => BAR_IMG[`../assets/ui/gpt_bar_${n}.png`];
+
+/** Barra da HUD em pixel art: moldura de ferro, preenchimento esticado e, na vida, o escudo por cima. */
+function Bar({ label, icon, fill, value, max, extra = 0, low = false, flash = false, hint }: { label: string; icon: PxIconName; fill: 'hp' | 'mana' | 'stamina'; value: number; max: number; extra?: number; low?: boolean; flash?: boolean; hint?: string }) {
+  const k = Math.max(0, Math.min(1, value / max));
   return (
-    <div className="mt-1.5">
-      <div className="relative h-2.5 overflow-hidden rounded-full bg-black/60 ring-1 ring-gilt/40" role="progressbar" aria-label={label} aria-valuenow={value} aria-valuemax={max}>
-        <div className={`h-full bg-gradient-to-r ${color} transition-[width] duration-100`} style={{ width: `${Math.max(0, Math.min(1, value / max)) * 100}%` }} />
-        {extra > 0 && <div className="absolute inset-y-0 right-0 bg-[#9cc9ff]/70" style={{ width: `${Math.min(1, extra / max) * 100}%` }} />}
+    <div className="mt-1">
+      <div className="flex items-center gap-1">
+        <PxIcon name={icon} className="h-4 w-4" />
+        <div
+          className={`relative h-4 flex-1 ${flash ? 'animate-pulse' : ''}`}
+          role="progressbar" aria-label={label} aria-valuenow={value} aria-valuemax={max}
+          style={{ borderStyle: 'solid', borderWidth: '4px 8px', borderImage: `url(${bar('frame')}) 6 10 fill / 4px 8px / 0 stretch`, imageRendering: 'pixelated' }}
+        >
+          <div className="absolute inset-y-0 left-0 overflow-hidden transition-[width] duration-100" style={{ width: `${k * 100}%` }}>
+            <img src={bar(fill)} alt="" className={`h-full w-[200px] max-w-none [image-rendering:pixelated] ${low ? 'brightness-75 saturate-50' : ''}`} style={{ width: '100%', minWidth: '100%' }} />
+          </div>
+          {extra > 0 && <img src={bar('shield')} alt="" className="absolute inset-y-0 right-0 h-full opacity-80 [image-rendering:pixelated]" style={{ width: `${Math.min(1, extra / max) * 100}%` }} />}
+        </div>
       </div>
-      <p className="text-xs text-parchment/70">{label} {value}/{max}{extra > 0 ? ` · escudo ${extra}` : ''}</p>
+      <p className={`text-xs ${flash ? 'text-[#ff9f6b]' : 'text-parchment/70'}`}>
+        {label} {value}/{max}{extra > 0 ? ` · escudo ${extra}` : ''}{flash ? ' · sem vigor!' : hint && low ? ` · espere para a ${hint}` : ''}
+      </p>
     </div>
   );
 }
@@ -889,7 +924,7 @@ function SkillButton({ power, index, level, practice, hud, state, onCast }: { po
       className={`px-slot relative grid h-12 w-12 place-items-center overflow-hidden sm:h-14 sm:w-14 ${open ? '' : 'opacity-50'}`}
       style={ready ? { boxShadow: `inset 0 0 14px ${power.color}66, 0 0 10px ${power.color}44` } : undefined}
     >
-      {open ? <PowerIcon power={power} className={`h-10 w-10 ${noMana || cd > 0 ? 'opacity-40' : ''}`} /> : <Lock className="h-4 w-4 text-parchment/50" />}
+      {open ? <PowerIcon power={power} className={`h-10 w-10 ${noMana || cd > 0 ? 'opacity-40' : ''}`} /> : <PxIcon name="cadeado" className="h-5 w-5 opacity-80" />}
       {open && cd > 0 && (
         <>
           <span className="absolute inset-x-0 bottom-0 bg-black/60" style={{ height: `${(cd / power.cooldown) * 100}%` }} />

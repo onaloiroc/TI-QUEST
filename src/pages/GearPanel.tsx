@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Coins } from 'lucide-react';
+import PxIcon from '../components/PxIcon';
 import { useGame, gearOf, walletOf } from '../store/gameStore';
 import GearIcon from '../components/GearIcon';
 import { describeBonus, GEAR_SLOT_LABEL, GEAR_SLOTS, gearOfSlot, type GearSlot } from '../domain/gear';
@@ -24,7 +24,7 @@ export default function GearSection({ characterId, onInventory }: { characterId:
     <section aria-labelledby="gear-title">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h3 id="gear-title" className="font-tome text-sm font-bold uppercase tracking-widest text-gilt">Equipamentos à venda</h3>
-        <p className="flex items-center gap-1.5 font-tome text-sm text-[#ffd36b]"><Coins className="h-4 w-4" /> {wallet.gold} moedas</p>
+        <p className="flex items-center gap-1.5 font-tome text-sm text-[#ffd36b]"><PxIcon name="moedas" className="h-5 w-5" /> {wallet.gold} moedas</p>
       </div>
       <p className="mt-1 text-sm text-parchment/70">Forjados na pegada da guilda: valem só na arena e na caça, nunca viram XP. O que você compra vai para a mochila.</p>
 
@@ -76,7 +76,7 @@ export default function GearSection({ characterId, onInventory }: { characterId:
                       className="px-btn flex items-center gap-1 px-2.5 py-0.5 text-xs"
                       title={wallet.gold < g.price ? `Faltam ${g.price - wallet.gold} moedas` : `Comprar por ${g.price} moedas`}
                     >
-                      <Coins className="h-3.5 w-3.5" /> Comprar · {g.price}
+                      <PxIcon name="moeda" className="h-4 w-4" /> Comprar · {g.price}
                     </button>
                   )}
                 </div>

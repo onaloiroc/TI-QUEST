@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
-import { Coins, Lock, Minus, Plus, Sparkles } from 'lucide-react';
+import { Sparkles } from 'lucide-react';
+import PxIcon from '../components/PxIcon';
 import { CLASS_BASE_ATTRS, COMBAT_ATTRS, COMBAT_ATTR_HINT, COMBAT_ATTR_LABEL, combatStats, respecCost, totalAttrs, type CombatAttr } from '../domain/attributes';
 import { SKILL_MAX, skillCost, skillCooldownMult, skillManaMult, skillMilestones, skillPowerMult, HUNT_RULES } from '../domain/skills';
 import { isUnlocked, powersOf } from '../domain/powers';
@@ -80,10 +81,10 @@ export function AttributesPanel({ characterId }: { characterId: string }) {
               <p className="text-xs text-parchment/65">{COMBAT_ATTR_HINT[k]}</p>
             </div>
             <button onClick={() => setDraft((d) => ({ ...d, [k]: Math.max(0, (d[k] ?? 0) - 1) }))} disabled={!draft[k]} className="grid h-8 w-8 place-items-center rounded border border-gilt/50 disabled:opacity-30" aria-label={`Tirar ponto de ${COMBAT_ATTR_LABEL[k]}`}>
-              <Minus className="h-4 w-4 text-gilt" />
+              <PxIcon name="menos" className="h-4 w-4" />
             </button>
             <button onClick={() => setDraft((d) => ({ ...d, [k]: (d[k] ?? 0) + 1 }))} disabled={free - draftSum <= 0} className="grid h-8 w-8 place-items-center rounded border border-gilt/50 disabled:opacity-30" aria-label={`Pôr ponto em ${COMBAT_ATTR_LABEL[k]}`}>
-              <Plus className="h-4 w-4 text-gilt" />
+              <PxIcon name="mais" className="h-4 w-4" />
             </button>
           </li>
         ))}
@@ -149,7 +150,7 @@ export function SkillsPanel({ characterId }: { characterId: string }) {
           return (
             <li key={p.id} className={`px-card flex gap-3 p-1 ${open ? '' : 'opacity-60'}`}>
               <span className="grid h-11 w-11 shrink-0 place-items-center rounded-md bg-black/40" style={{ boxShadow: open ? `0 0 12px ${p.color}55` : undefined }}>
-                {open ? <PowerIcon power={p} className="h-6 w-6" /> : <Lock className="h-4 w-4 text-parchment/50" />}
+                {open ? <PowerIcon power={p} className="h-6 w-6" /> : <PxIcon name="cadeado" className="h-5 w-5 opacity-80" />}
               </span>
               <div className="min-w-0 flex-1">
                 <p className="font-tome text-sm font-bold text-parchment">
@@ -201,10 +202,10 @@ export function RespecSection({ characterId }: { characterId: string }) {
       <p className="mt-1 text-sm text-parchment/70">Devolve os pontos para distribuir de novo. O preço dobra a cada vez. Você tem {gold} moedas.</p>
       <div className="mt-2 flex flex-wrap gap-2">
         <button onClick={() => setMsg(respecAttrs(characterId) ? 'Atributos devolvidos.' : 'Sem pontos distribuídos ou moedas insuficientes.')} className="flex items-center gap-1 rounded border border-gilt/60 px-2.5 py-1 font-tome text-xs text-gilt hover:bg-white/10">
-          Atributos · <Coins className="h-3.5 w-3.5" /> {ca}
+          Atributos · <PxIcon name="moeda" className="h-4 w-4" /> {ca}
         </button>
         <button onClick={() => setMsg(respecSkills(characterId) ? 'Níveis de habilidade devolvidos.' : 'Nenhuma habilidade acima do nível 1 ou moedas insuficientes.')} className="flex items-center gap-1 rounded border border-gilt/60 px-2.5 py-1 font-tome text-xs text-gilt hover:bg-white/10">
-          Habilidades · <Coins className="h-3.5 w-3.5" /> {cs}
+          Habilidades · <PxIcon name="moeda" className="h-4 w-4" /> {cs}
         </button>
       </div>
       {msg && <p className="mt-1 text-sm text-[#8affc1]" aria-live="polite">{msg}</p>}

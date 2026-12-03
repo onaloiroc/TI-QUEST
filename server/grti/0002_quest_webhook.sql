@@ -3,14 +3,14 @@
 -- por quem mantém o GRTI, em PR separado.
 --
 -- No instante em que um chamado FECHADO recebe (ou muda) a pontuação, seja manual, seja pela IA,
--- o gatilho grava o evento na outbox e já faz o POST assinado (HMAC-SHA256) para a edge function
+-- o gatilho grava o evento na outbox e já faz o POST assinado (HMAC-SHA256) para a API do TI QUEST na VPS
 -- `grti-events` do TI QUEST, pelo pg_net (assíncrono: nunca trava nem desfaz a gravação do chamado).
 -- Se o TI QUEST estiver fora, o pg_cron reenvia a cada 2 minutos o que não teve resposta 2xx.
 -- A outbox continua sendo a fonte da verdade (auditoria e reenvio). O fluxo do n8n vira opcional.
 --
 -- Segredos: URL e segredo HMAC ficam no Supabase Vault (nunca no repositório):
---   select vault.create_secret('https://<projeto-tiquest>.supabase.co/functions/v1/grti-events', 'tiquest_webhook_url');
---   select vault.create_secret('<segredo igual ao GRTI_EVENTS_SECRET da edge function>', 'tiquest_webhook_secret');
+--   select vault.create_secret('https://<dominio-da-api-na-vps>/api/grti/events', 'tiquest_webhook_url');   -- T80: API na VPS
+--   select vault.create_secret('<segredo igual ao GRTI_EVENTS_SECRET do .env da API>', 'tiquest_webhook_secret');
 -- ============================================================================
 create extension if not exists pg_net;
 create extension if not exists pgcrypto;

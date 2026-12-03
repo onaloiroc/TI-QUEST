@@ -64,14 +64,18 @@ export const ARCHETYPES: Record<MonsterArchetypeId, MonsterArchetype> = {
   },
 };
 
-export type MonsterStats = { maxHp: number; damage: number };
+/**
+ * Força do monstro: vida, dano e ritmo. `pace` multiplica o intervalo entre ataques e o preparo do golpe
+ * (menor = ataca mais vezes e avisa com menos tempo; o preparo nunca fica abaixo de 0,35 s).
+ */
+export type MonsterStats = { maxHp: number; damage: number; pace?: number };
 
 /** Força do monstro principal por dificuldade da missão [PROPOSTO — balancear no piloto]. */
 export const MONSTER_STATS: Record<Quest['difficulty'], MonsterStats> = {
-  EASY: { maxHp: 800, damage: 11 },
-  MEDIUM: { maxHp: 1300, damage: 15 },
-  HARD: { maxHp: 2000, damage: 19 },
-  BOSS: { maxHp: 3600, damage: 24 },
+  EASY: { maxHp: 1100, damage: 16, pace: 0.9 },
+  MEDIUM: { maxHp: 1900, damage: 22, pace: 0.8 },
+  HARD: { maxHp: 3000, damage: 29, pace: 0.7 },
+  BOSS: { maxHp: 5000, damage: 34, pace: 0.66 },
 };
 
 const plain = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
@@ -89,5 +93,5 @@ export type Monster = { questId: string; title: string; difficulty: Quest['diffi
 export function monsterFromQuest(q: Pick<Quest, 'id' | 'title' | 'region' | 'difficulty' | 'points'>, hpMult = 1): Monster {
   const difficulty = q.points !== undefined ? difficultyFromPoints(q.points) : q.difficulty;
   const st = MONSTER_STATS[difficulty];
-  return { questId: q.id, title: q.title, difficulty, archetype: archetypeFor(`${q.title} ${q.region}`), maxHp: Math.round(st.maxHp * hpMult), damage: st.damage };
+  return { questId: q.id, title: q.title, difficulty, archetype: archetypeFor(`${q.title} ${q.region}`), maxHp: Math.round(st.maxHp * hpMult), damage: st.damage, pace: st.pace };
 }

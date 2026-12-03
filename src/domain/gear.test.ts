@@ -41,7 +41,7 @@ describe('equipamentos', () => {
     expect(equipGear(owned, 'anel', 'sinete_root')).toBeNull();
     expect(equipGear(owned, 'elmo', 'anel_token')).toBeNull();
     const on = equipGear(owned, 'anel', 'anel_token')!;
-    expect(gearBonus(on.equipped).crit).toBeCloseTo(0.04);
+    expect(gearBonus(on.equipped).crit).toBeCloseTo(GEAR.anel_token.bonus.crit!);
     const off = equipGear(on, 'anel', null)!;
     expect(off.equipped.anel).toBeUndefined();
     expect(gearBonus(off.equipped).crit).toBe(0);

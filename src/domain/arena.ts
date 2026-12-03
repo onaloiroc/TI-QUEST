@@ -44,8 +44,8 @@ export const RULES = {
   itemCooldown: 1,
   minionEvery: 6,
   minionMax: 5,
-  minionHp: 34,
-  minionDamage: 6,
+  minionHp: 45,
+  minionDamage: 9,
   criticalEvery: 11,
   criticalMult: 2.5,
   timeLimit: 300,
@@ -58,6 +58,12 @@ export const RULES = {
   rollInvulnFrom: 0.03,
   rollInvulnTo: 0.26,
   rollCooldown: 0.85,
+  /** Vigor (barra da esquiva): cada esquiva gasta; volta sozinho depois de uma pausa curta. */
+  staminaMax: 100,
+  rollStamina: 34,
+  staminaRegen: 26,
+  staminaDelay: 0.6,
+  perfectStamina: 18,
   perfectMana: 8,
   perfectWindow: 1.6,
   /** Golpe final do combo devolve mana. */
@@ -128,6 +134,11 @@ export type HeroState = {
   /** Esquiva em andamento. */
   roll: null | { start: number; dir: Vec; perfect: boolean };
   rollCd: number;
+  /** Vigor da esquiva e quando ele volta a encher (tiredShown: já avisou que acabou). */
+  tiredShown?: boolean;
+  stamina: number;
+  maxStamina: number;
+  staminaAt: number;
   /** Depois de uma esquiva perfeita, o próximo ataque básico é crítico garantido. */
   perfectUntil: number;
   combo: { step: number; until: number };
@@ -166,6 +177,8 @@ export type EnemyState = {
   id: string;
   /** boss = chamado na Torre; elite = monstro forte da caça (ou chamado no mapa); minion/common = monstros fracos. */
   kind: 'boss' | 'minion' | 'elite' | 'common';
+  /** Ritmo (1 = normal; menor = ataca mais vezes e prepara o golpe mais rápido). */
+  pace: number;
   /** Missão (chamado) que este monstro representa, na caça. */
   questId?: string;
   /** Campo dos Chamados: XP que o chamado vale ao ser derrotado e etiqueta sobre o monstro. */
@@ -286,6 +299,8 @@ export type ArenaEvent =
   | { t: 'attack'; x: number; y: number; dir: Vec; melee: boolean; color: string; reach: number; step: number; weapon: WeaponId; hit: boolean }
   | { t: 'hitstop'; secs: number; scale: number }
   | { t: 'roll'; x: number; y: number; dir: Vec }
+  /** Tentou esquivar sem vigor. */
+  | { t: 'tired'; x: number; y: number }
   | { t: 'perfect'; x: number; y: number }
   | { t: 'spawnWarn'; x: number; y: number }
   | { t: 'telegraph'; name: string; critical: boolean }
@@ -423,6 +438,7 @@ export function createArena(opts: {
   const maxMana = heroMaxMana(level) + cs.bonusMana + Math.round(ex.mana ?? 0);
   void cls;
   const boss = makeEnemy('boss', monster.archetype, ARENA.w * 0.75, ARENA.h / 2, monster.maxHp, monster.damage, 'boss');
+  boss.pace = monster.pace ?? 1;
   return {
     mode: 'boss',
     w: ARENA.w,
@@ -459,6 +475,9 @@ export function createArena(opts: {
       kb: { x: 0, y: 0 },
       roll: null,
       rollCd: 0,
+      stamina: RULES.staminaMax,
+      maxStamina: RULES.staminaMax,
+      staminaAt: 0,
       perfectUntil: 0,
       combo: { step: 0, until: 0 },
       pendingAttack: null,
@@ -509,6 +528,7 @@ function makeEnemy(kind: EnemyState['kind'], archetype: MonsterArchetype, x: num
     state: 'chase', stateT: 0, attack: null, lastPattern: null, dotAcc: 0, dotShowAt: 0,
     aggro: kind === 'boss' || kind === 'minion', wander: { x: 0, y: 0 },
     attackCd: boss ? 1.2 : 0.8,
+    pace: 1,
     criticalT: RULES.criticalEvery,
     specialT: 5,
     kb: { x: 0, y: 0 },
@@ -600,6 +620,7 @@ function perfectDodge(s: ArenaState) {
   h.perfectUntil = s.t + RULES.perfectWindow;
   h.rollCd = Math.min(h.rollCd, s.t + 0.3);
   h.mana = Math.min(h.maxMana, h.mana + RULES.perfectMana);
+  h.stamina = Math.min(h.maxStamina, h.stamina + RULES.perfectStamina);
   s.events.push({ t: 'perfect', x: h.x, y: h.y - 0.6 });
   s.events.push({ t: 'hitstop', secs: 0.35, scale: 0.25 });
 }
@@ -785,6 +806,8 @@ function startRoll(s: ArenaState, move: Vec) {
   const dir = len(move) > 0.1 ? norm(move) : h.aim;
   h.roll = { start: s.t, dir, perfect: false };
   h.rollCd = s.t + RULES.rollCooldown * h.rollCdMult;
+  h.stamina = Math.max(0, h.stamina - RULES.rollStamina);
+  h.staminaAt = s.t + RULES.staminaDelay;
   h.anim = { name: 'roll', start: s.t, dur: RULES.rollTime };
   h.pendingAttack = null;
   h.kb = { x: 0, y: 0 };
@@ -793,7 +816,7 @@ function startRoll(s: ArenaState, move: Vec) {
 
 export function canRoll(s: ArenaState): boolean {
   const h = s.hero;
-  return s.phase === 'fight' && !h.roll && h.rollCd <= s.t && h.stunUntil <= s.t;
+  return s.phase === 'fight' && !h.roll && h.rollCd <= s.t && h.stunUntil <= s.t && h.stamina >= RULES.rollStamina;
 }
 
 function inCone(from: Vec, d: Vec, e: Vec, range: number, angleDeg: number): boolean {
@@ -1065,7 +1088,7 @@ function enemyThink(s: ArenaState, e: EnemyState, dt: number) {
     e.criticalT -= dt;
     e.specialT -= dt;
     if (e.criticalT <= 0) {
-      e.criticalT = e.kind === 'elite' ? RULES.criticalEvery * 1.6 : RULES.criticalEvery;
+      e.criticalT = (e.kind === 'elite' ? RULES.criticalEvery * 1.6 : RULES.criticalEvery) * e.pace;
       startCritical(s, e);
       return;
     }
@@ -1126,6 +1149,8 @@ function pickPattern(s: ArenaState, e: EnemyState, range: Range): PatternId | nu
 }
 
 function startAttack(e: EnemyState, atk: EnemyAttack) {
+  // Ritmo do monstro: preparo mais curto nos mais fortes (nunca abaixo de 0,35 s para dar tempo de reagir)
+  if (e.pace !== 1) atk = { ...atk, total: Math.max(Math.min(0.35, atk.total), atk.total * (0.5 + 0.5 * e.pace)) };
   e.state = 'windup';
   e.stateT = atk.total;
   e.attack = atk;
@@ -1206,7 +1231,7 @@ function resolveEnemyAttack(s: ArenaState, e: EnemyState) {
   e.state = 'recover';
   e.attack = null;
   e.stateT = atk.critical ? 0.9 : atk.kind === 'heavy' ? 0.55 : 0.35;
-  e.attackCd = e.kind === 'boss' || e.kind === 'elite' ? 0.7 + rand(s) * 0.6 : 1.1;
+  e.attackCd = (e.kind === 'boss' || e.kind === 'elite' ? 0.7 + rand(s) * 0.6 : 1.1) * e.pace;
   if (atk.kind === 'ranged') {
     const sh = atk.shapes[0]!;
     const base = sh.shape === 'line' ? Math.atan2(sh.dir.y, sh.dir.x) : 0;
@@ -1487,6 +1512,7 @@ export function step(s: ArenaState, input: ArenaInput, dt: number): ArenaEvent[]
   if (h.shield <= 0.5) h.shieldSrc = '';
   h.attackCd -= dt;
   if (h.roll && s.t - h.roll.start >= RULES.rollTime) h.roll = null;
+  if (s.t >= h.staminaAt) h.stamina = Math.min(h.maxStamina, h.stamina + RULES.staminaRegen * dt);
 
   const stunned = h.stunUntil > s.t;
   const mv = norm(input.move);
@@ -1497,6 +1523,11 @@ export function step(s: ArenaState, input: ArenaInput, dt: number): ArenaEvent[]
   if (input.cast) h.buffer = { kind: 'cast', id: input.cast, until: s.t + RULES.bufferTime };
   if (h.buffer && h.buffer.until < s.t) h.buffer = null;
 
+  if (h.buffer?.kind === 'dodge' && h.stamina < RULES.rollStamina && !h.roll && !h.tiredShown) {
+    h.tiredShown = true;
+    s.events.push({ t: 'tired', x: h.x, y: h.y });
+  }
+  if (h.stamina >= RULES.rollStamina) h.tiredShown = false;
   if (!stunned && h.buffer?.kind === 'dodge' && canRoll(s)) {
     h.buffer = null;
     startRoll(s, mv);

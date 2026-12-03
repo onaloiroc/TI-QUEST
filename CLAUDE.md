@@ -18,6 +18,9 @@ npm run typecheck
 npm run build
 ```
 
+Backend (VPS): `server/api` (Fastify + Postgres), testes com `cd server/api && npm test` (precisa de Postgres).
+Deploy: `server/vps/DEPLOY.md`.
+
 ## Regras do time
 
 - **Repositório:** `DevGarb/TI-QUEST`. **Nunca envie direto para a `main`**: todo trabalho vai por **PR** para a
@@ -34,6 +37,10 @@ npm run build
 - Itens, moedas e equipamentos são recreativos: **nunca viram XP nem avaliação**.
 
 ## Padrões visuais (pedidos do usuário)
+
+- **Não improvisar arte por código que destoe do padrão.** Se uma peça pede desenho (casas, animais, cenário,
+  retratos, ícones), diga ao usuário e mande um prompt pronto para o ChatGPT; ele gera e entrega, e a sessão importa
+  com `tools/import_gpt_art.py` (modelo de prompt em `docs/PASSAGEM.md`).
 
 - Pixel art medieval com referências de TI (nomes como "Elmo do Deploy de Sexta", "Manto do CIO").
 - **Fonte única**: Jersey 15 (embutida). Nada de itálico/negrito falso; mínimo 12 px.

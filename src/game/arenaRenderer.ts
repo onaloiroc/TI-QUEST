@@ -17,6 +17,7 @@ import { CREATURE_IDS, creatureOfEnemy, creatureOfSummon, loadCreature, type Cre
 import type { WeaponId } from '../domain/types';
 import type { Rarity } from '../domain/weapons';
 import { SpellFx, type View } from './spellFx';
+import { piece, sceneryReady, TORCH_FRAMES } from './arenaScenery';
 
 export type Camera = { scale: number; ox: number; oy: number };
 
@@ -24,7 +25,7 @@ export type Camera = { scale: number; ox: number; oy: number };
 type FxSprite = { sheet: Sheet; x: number; y: number; angle: number; flip?: boolean; start: number; dur: number; w: number; ground?: boolean };
 
 /** Acompanhamento de uma criatura entre quadros (para animar e para a queda ao morrer). */
-type Track = { x: number; y: number; moving: boolean; state: string; since: number; cd: number; atk: number; creature: CreatureId; size: number; seen: number };
+type Track = { x: number; y: number; moving: boolean; movedAt: number; dist: number; state: string; since: number; cd: number; atk: number; creature: CreatureId; size: number; seen: number };
 
 /** Tempo da animação de beber poção (s). */
 const DRINK_TIME = 0.55;
@@ -68,8 +69,9 @@ export class ArenaRenderer {
     const portrait = this.h > this.w * 1.1;
     const big = s.w > 20;
     // Arena da Torre: cabe inteira na tela. Celular e mapa de caça: a câmera segue o herói.
-    const viewW = portrait ? 9.5 : big ? 19 : s.w + 0.6;
-    const viewH = portrait ? (this.h / this.w) * viewW : big ? (this.h / this.w) * viewW : s.h + 1.4;
+    const viewW = portrait ? 9.5 : big ? 19 : s.w + 1.8;
+    // Sobra em volta do chão para a muralha caber inteira: 0,9 tile de cada lado, 1,7 acima e 0,7 abaixo.
+    const viewH = portrait ? (this.h / this.w) * viewW : big ? (this.h / this.w) * viewW : s.h + 2.4;
     const scale = Math.min(this.w / viewW, this.h / viewH);
     let cx = s.w / 2;
     let cy = s.h / 2;
@@ -78,12 +80,12 @@ export class ArenaRenderer {
       const halfW = this.w / scale / 2;
       const halfH = this.h / scale / 2;
       cx = Math.max(halfW - 0.3, Math.min(s.w - halfW + 0.3, s.hero.x));
-      cy = Math.max(halfH - 0.6, Math.min(s.h - halfH + 0.6, s.hero.y));
+      cy = Math.max(halfH - 1.7, Math.min(s.h - halfH + 0.6, s.hero.y));
       if (halfW * 2 > s.w + 0.6) cx = s.w / 2;
       if (halfH * 2 > s.h + 1.2) cy = s.h / 2;
     }
     if (Math.abs(scale - this.cam.scale) > 0.01) this.floor = null;
-    this.cam = { scale, ox: this.w / 2 - cx * scale, oy: this.h / 2 - cy * scale + (follow ? 0 : scale * 0.3) };
+    this.cam = { scale, ox: this.w / 2 - cx * scale, oy: this.h / 2 - cy * scale + (follow ? 0 : scale * 0.5) };
   }
 
   private view(): View {
@@ -102,6 +104,63 @@ export class ArenaRenderer {
 
   toWorld(px: number, py: number) {
     return { x: (px - this.cam.ox) / this.cam.scale, y: (py - this.cam.oy) / this.cam.scale };
+  }
+
+  /** Muralha de pedra em pixel art em volta do chão: cantos, muro, laterais, portão e dois estandartes. */
+  private rampart(s: ArenaState, o: { x: number; y: number }, sc: number) {
+    const g = this.g!;
+    const H = sc * 1.45;
+    const side = sc * 0.9;
+    const bot = sc * 0.7;
+    const top = o.y + sc * 0.3;
+    const left = o.x - side;
+    const right = o.x + s.w * sc + side;
+    const floorBottom = o.y + s.h * sc;
+    const muro = piece('muro');
+    const canto = piece('muro_canto');
+    const curto = piece('muro_curto');
+    const cw = canto ? (H * canto.naturalWidth) / canto.naturalHeight : 0;
+    /** Repete a peça dentro de um retângulo, cortando a última em vez de esticá-la. */
+    const strip = (img: HTMLImageElement, x: number, y: number, w: number, h: number, pw: number, ph: number) => {
+      if (w <= 0 || h <= 0) return;
+      g.save();
+      g.beginPath();
+      g.rect(x, y, w, h);
+      g.clip();
+      for (let ty = y; ty < y + h; ty += ph) for (let tx = x; tx < x + w; tx += pw) g.drawImage(img, tx, ty, pw, ph);
+      g.restore();
+    };
+    // Muro do fundo, entre os dois cantos
+    if (muro) strip(muro, left + cw, top - H, right - cw - (left + cw), H, (H * muro.naturalWidth) / muro.naturalHeight, H);
+    // Laterais: painel estreito repetido até o pé do chão
+    if (curto) {
+      const ch = (side * curto.naturalHeight) / curto.naturalWidth;
+      strip(curto, left, o.y, side, floorBottom + bot - o.y, side, ch);
+      strip(curto, o.x + s.w * sc, o.y, side, floorBottom + bot - o.y, side, ch);
+    }
+    // Frente: só a fiada de cima do muro aparece, o resto fica fora da tela
+    if (muro) strip(muro, left, floorBottom, right - left, bot, (H * muro.naturalWidth) / muro.naturalHeight, H);
+    if (canto) {
+      g.drawImage(canto, left, top - H, cw, H);
+      g.save();
+      g.translate(right, top - H);
+      g.scale(-1, 1);
+      g.drawImage(canto, 0, 0, cw, H);
+      g.restore();
+    }
+    const portao = piece('portao');
+    if (portao) {
+      const ph = sc * 1.6;
+      const pw = (ph * portao.naturalWidth) / portao.naturalHeight;
+      g.drawImage(portao, o.x + (s.w / 2) * sc - pw / 2, top - ph, pw, ph);
+    }
+    const flag = piece('estandarte');
+    if (flag) {
+      const fh = sc * 1.2;
+      const fw = (fh * flag.naturalWidth) / flag.naturalHeight;
+      for (const fx of [s.w * 0.26, s.w * 0.74])
+        g.drawImage(flag, o.x + fx * sc - fw / 2, top - H + sc * 0.08, fw, fh);
+    }
   }
 
   private buildFloor() {
@@ -156,6 +215,8 @@ export class ArenaRenderer {
   }
 
   private lastNow = 0;
+  private heroDist = 0;
+  private heroLast = { x: 0, y: 0 };
 
   render(s: ArenaState, now: number) {
     this.lastNow = now;
@@ -175,16 +236,22 @@ export class ArenaRenderer {
     g.fillStyle = '#1a140f';
     g.fillRect(0, 0, this.w, this.h);
 
-    // Muralha em volta
+    // Muralha em volta (pixel art; enquanto as peças não chegam, a muralha antiga desenhada por código)
     const o = this.toScreen(0, 0);
     g.fillStyle = '#2d2620';
-    g.fillRect(o.x - sc * 0.5, o.y - sc * 1.1, s.w * sc + sc, s.h * sc + sc * 1.6);
-    g.fillStyle = '#3d342b';
-    for (let x = -0.5; x < s.w + 0.5; x += 1) g.fillRect(o.x + x * sc, o.y - sc * 1.1, sc * 0.9, sc * 0.55);
-    g.fillStyle = '#4a3f33';
-    g.fillRect(o.x - sc * 0.5, o.y - sc * 0.55, s.w * sc + sc, sc * 0.55);
-    // Tochas
-    for (const tx of [1.5, s.w / 2, s.w - 1.5]) {
+    g.fillRect(o.x - sc * 0.9, o.y - sc * 1.45, s.w * sc + sc * 1.8, s.h * sc + sc * 2.15);
+    const art = sceneryReady();
+    if (art) this.rampart(s, o, sc);
+    else {
+      g.fillStyle = '#3d342b';
+      for (let x = -0.5; x < s.w + 0.5; x += 1) g.fillRect(o.x + x * sc, o.y - sc * 1.1, sc * 0.9, sc * 0.55);
+      g.fillStyle = '#4a3f33';
+      g.fillRect(o.x - sc * 0.5, o.y - sc * 0.55, s.w * sc + sc, sc * 0.55);
+    }
+    // Tochas: com a arte, ladeiam o portão; o brilho no chão é o mesmo dos dois jeitos
+    const torches = art ? [1.5, s.w / 2 - 2.2, s.w / 2 + 2.2, s.w - 1.5] : [1.5, s.w / 2, s.w - 1.5];
+    const flame = piece(TORCH_FRAMES[Math.floor(now / 110) % 4]!);
+    for (const tx of torches) {
       const p = this.toScreen(tx, -0.6);
       const f = 0.75 + Math.sin(now / 90 + tx) * 0.15;
       const grd = g.createRadialGradient(p.x, p.y, 0, p.x, p.y, sc * 2.2);
@@ -192,8 +259,15 @@ export class ArenaRenderer {
       grd.addColorStop(1, 'rgba(255,170,70,0)');
       g.fillStyle = grd;
       g.fillRect(p.x - sc * 2.2, p.y - sc * 2.2, sc * 4.4, sc * 4.4);
-      g.fillStyle = '#ffb347';
-      g.fillRect(p.x - sc * 0.08, p.y - sc * 0.22 * f, sc * 0.16, sc * 0.22 * f);
+      if (art && flame) {
+        // A chama cresce para cima: o quadro é encostado pela base, senão a tocha pula no lugar.
+        const h = sc * 1.15;
+        const w = (h * flame.naturalWidth) / flame.naturalHeight;
+        g.drawImage(flame, this.toScreen(tx, 0).x - w / 2, o.y - sc * 0.05 - h, w, h);
+      } else {
+        g.fillStyle = '#ffb347';
+        g.fillRect(p.x - sc * 0.08, p.y - sc * 0.22 * f, sc * 0.16, sc * 0.22 * f);
+      }
     }
     if (this.floor) g.drawImage(this.floor, o.x, o.y);
 
@@ -439,6 +513,29 @@ export class ArenaRenderer {
     this.g!.drawImage(img, col * L.fs, dirRow * L.fs, L.fs, L.fs, left - off, top - off - lift, L.fs * k, L.fs * k);
   }
 
+  /**
+   * Respiração de quem está parado: 0 ou 1 pixel do LPC, num ritmo calmo (cada um no seu tempo).
+   */
+  private breath(now: number, phase = 0): number {
+    return Math.sin(now / 520 + phase) > 0.35 ? 1 : 0;
+  }
+
+  /**
+   * Desenha um quadro de 64 px do corpo com o tronco descido `breath` pixels (expirando): as pernas ficam paradas
+   * e o tronco cobre a emenda, como o idle de 2 quadros do LPC.
+   */
+  private breathe(img: CanvasImageSource, sx: number, sy: number, left: number, top: number, size: number, breath: number) {
+    const g = this.g!;
+    if (!breath) {
+      g.drawImage(img, sx, sy, LPC_FRAME, LPC_FRAME, left, top, size, size);
+      return;
+    }
+    const k = size / LPC_FRAME;
+    const cut = 44; // cintura no quadro LPC
+    g.drawImage(img, sx, sy + cut, LPC_FRAME, LPC_FRAME - cut, left, top + cut * k, size, (LPC_FRAME - cut) * k);
+    g.drawImage(img, sx, sy, LPC_FRAME, cut, left, top + breath * k, size, cut * k);
+  }
+
   /** Pixels das camadas (para achar a ponta do cajado em cada quadro). */
   private pixels = new Map<HTMLImageElement, ImageData | null>();
   private tips = new Map<string, { x: number; y: number } | null>();
@@ -554,7 +651,13 @@ export class ArenaRenderer {
       if (robe && !hasRobePose(motion.anim)) motion = STAFF_CAST;
     }
     const anim: LpcAnim = motion ? motion.anim : 'walk';
-    const col = motion ? motion.seq[seqIndex(motion.seq.length, motion.contact, p, attacking ? wf : 0.5)]! : h.moving ? 1 + (Math.floor(now / (h.roll ? 35 : 85)) % 8) : 0;
+    // Andar: o quadro segue a distância percorrida (o pé acompanha o chão); na esquiva, o ciclo corre
+    const moved = Math.hypot(h.x - this.heroLast.x, h.y - this.heroLast.y);
+    if (moved < 1) this.heroDist += moved;
+    this.heroLast = { x: h.x, y: h.y };
+    const col = motion ? motion.seq[seqIndex(motion.seq.length, motion.contact, p, attacking ? wf : 0.5)]! : h.moving || h.roll ? 1 + (Math.floor(this.heroDist / (h.roll ? 0.22 : 0.3)) % 8) : 0;
+    // Parado e sem golpe: respira
+    const breath = !motion && !h.moving && !h.roll ? this.breath(now) : 0;
     const row = LPC_ANIM[anim].row + dirRow;
 
     // Peso do golpe: o corpo avança um pouco logo depois do contato (armas corpo a corpo).
@@ -614,15 +717,15 @@ export class ArenaRenderer {
     }
     // Livro flutuando (só se algum gesto ainda usar): de costas fica atrás do corpo
     const bookBehind = !!held?.float && dir === 'up';
-    if (showWeapon) this.layer(this.weaponSheets, anim, 'bg', col, dirRow, left, top, size, lift);
+    if (showWeapon) this.layer(this.weaponSheets, anim, 'bg', col, dirRow, left, top, size, lift - breath * k);
     if (showWeapon && held && (bookBehind || (hand.hidden && !held.float))) this.held(wid as 'livro' | 'frascos', held, hand, left, top, size, aim, now);
-    if (this.heroSheet) g.drawImage(this.heroSheet, col * LPC_FRAME, row * LPC_FRAME, LPC_FRAME, LPC_FRAME, left, top, size, size);
+    if (this.heroSheet) this.breathe(this.heroSheet, col * LPC_FRAME, row * LPC_FRAME, left, top, size, breath);
     else {
       g.fillStyle = CLASSES[h.classId].hex;
       g.fillRect(base.x - sc * 0.3, base.y - sc * 1.2, sc * 0.6, sc * 1.2);
     }
-    this.layer(this.shieldSheets, anim, 'fg', col, dirRow, left, top, size);
-    if (showWeapon) this.layer(this.weaponSheets, anim, 'fg', col, dirRow, left, top, size, lift);
+    this.layer(this.shieldSheets, anim, 'fg', col, dirRow, left, top, size, -breath * k);
+    if (showWeapon) this.layer(this.weaponSheets, anim, 'fg', col, dirRow, left, top, size, lift - breath * k);
     if (showWeapon && held && !bookBehind && (held.float || !hand.hidden)) this.held(wid as 'livro' | 'frascos', held, hand, left, top, size, aim, now);
     g.globalAlpha = 1;
     if (drinking) this.potion(drinking.id, (s.t - drinking.start) / DRINK_TIME, hand, left, top, size, dir);
@@ -817,10 +920,14 @@ export class ArenaRenderer {
   private track(key: string, x: number, y: number, state: string, t: number, creature: CreatureId, size: number): Track {
     let tr = this.tracks.get(key);
     if (!tr) {
-      tr = { x, y, moving: false, state, since: t, cd: 0, atk: -9, creature, size, seen: t };
+      tr = { x, y, moving: false, movedAt: -9, dist: 0, state, since: t, cd: 0, atk: -9, creature, size, seen: t };
       this.tracks.set(key, tr);
     }
-    tr.moving = Math.hypot(x - tr.x, y - tr.y) > 0.0008;
+    // "Andando" com folga de 0,12 s: em tela rápida nem todo desenho tem passo novo, e a perna não deve piscar
+    const step = Math.hypot(x - tr.x, y - tr.y);
+    if (step > 0.0008) tr.movedAt = t;
+    if (step < 1) tr.dist += step;
+    tr.moving = t - tr.movedAt < 0.12;
     tr.x = x;
     tr.y = y;
     if (tr.state !== state) {
@@ -834,7 +941,7 @@ export class ArenaRenderer {
   }
 
   /** Corpo + arma da criatura num quadro (camada de trás, corpo, camada da frente). */
-  private drawCreature(c: Creature, x: number, y: number, size: number, anim: LpcAnim, dirRow: number, col: number, filter = 'none', alpha = 1) {
+  private drawCreature(c: Creature, x: number, y: number, size: number, anim: LpcAnim, dirRow: number, col: number, filter = 'none', alpha = 1, breath = 0) {
     const g = this.g!;
     const p = this.toScreen(x, y);
     const left = p.x - size / 2;
@@ -848,9 +955,10 @@ export class ArenaRenderer {
       const k = size / 64;
       g.drawImage(c.sheet, col * cw, (row + (anim === 'hurt' ? 0 : dirRow)) * ch, cw, ch, left - ((cw - 64) / 2) * k, top - (ch - 64) * k, cw * k, ch * k);
     } else {
-      this.layer(c.weapon, anim, 'bg', col, dirRow, left, top, size);
-      g.drawImage(c.sheet, col * LPC_FRAME, (LPC_ANIM[anim].row + dirRow) * LPC_FRAME, LPC_FRAME, LPC_FRAME, left, top, size, size);
-      this.layer(c.weapon, anim, 'fg', col, dirRow, left, top, size);
+      const k = size / LPC_FRAME;
+      this.layer(c.weapon, anim, 'bg', col, dirRow, left, top, size, -breath * k);
+      this.breathe(c.sheet, col * LPC_FRAME, (LPC_ANIM[anim].row + dirRow) * LPC_FRAME, left, top, size, breath);
+      this.layer(c.weapon, anim, 'fg', col, dirRow, left, top, size, -breath * k);
     }
     g.filter = 'none';
     g.globalAlpha = 1;
@@ -893,7 +1001,11 @@ export class ArenaRenderer {
     // Animação: anda perseguindo; no aviso do golpe prepara (fica no quadro antes do contato); depois acerta.
     const m = c.motion;
     let anim: LpcAnim = 'walk';
-    let col = tr.moving && e.stunUntil <= t ? 1 + (Math.floor(now / 110 + e.x * 3) % 8) : 0;
+    // Passo pela distância percorrida: o pé acompanha o chão (sem patinar nem andar para trás)
+    // + um ritmo mínimo (4 quadros/s), para os grandes e lentos não parecerem congelados
+    const stride = 0.14 * (size / sc);
+    let col = tr.moving && e.stunUntil <= t ? 1 + (Math.floor(tr.dist / stride + now / 250) % 8) : 0;
+    const idle = !tr.moving && e.state === 'chase';
     if (e.state === 'windup' && e.attack) {
       const k = Math.max(0, Math.min(1, 1 - e.stateT / e.attack.total));
       anim = m.anim;
@@ -905,7 +1017,7 @@ export class ArenaRenderer {
     }
     const filter = e.hitFlash > 0 ? 'brightness(2.6) saturate(0)' : e.slowUntil > t ? (e.slowMult === 0 ? 'sepia(1) hue-rotate(70deg) saturate(3)' : 'sepia(.6) hue-rotate(160deg) saturate(2)') : 'none';
     if (c.ghost) this.aura(this.toScreen(e.x, e.y).x, this.toScreen(e.x, e.y - 0.9).y, size * 0.45, e.archetype.color, now);
-    this.drawCreature(c, e.x, e.y, size, anim, LPC_DIR_ROW[dir], col, filter, c.ghost ? 0.78 : 1);
+    this.drawCreature(c, e.x, e.y, size, anim, LPC_DIR_ROW[dir], col, filter, c.ghost ? 0.78 : 1, idle ? this.breath(now, e.x * 7) : 0);
     this.enemyMarks(e, t, now, size * 0.62, boss);
   }
 

@@ -157,6 +157,32 @@ das janelas (`gpt_panel`), título, botões (normal/cursor/pressionado), placas 
 ícones de habilidade (`ui/powers`, 40×40) e a capa da tela inicial. Crédito: "Time TI QUEST (arte gerada com
 ChatGPT)". Os scripts antigos (`build_wood_ui.py`, `build_power_icons.py`) ficam como reserva.
 
+### Fluidez (T83)
+- **Interpolação**: o motor anda a 60 passos/s; o desenho põe cada personagem e projétil entre o passo anterior e o
+  atual (`src/game/interp.ts`), então o movimento fica liso em qualquer tela.
+- **Andar pela distância**: o quadro de andar avança com a distância percorrida (passada proporcional ao tamanho) mais
+  um ritmo mínimo de 4 quadros/s. O pé não patina, e golem e chefes lentos não ficam parados num quadro.
+- **Respiração**: parado, o tronco (acima da cintura do quadro LPC) desce 1 pixel num ritmo calmo; arma e escudo vão
+  junto. Cada monstro respira no seu tempo.
+- **Vila**: o herói anda de casa em casa; uma folga de 0,1 s evita o quadro parado entre um passo e outro.
+- Conferir com `tools/preview/` (`foe=...` tem "andar quadro a quadro"; `preview-armas` tem `m=idle`).
+
+### Vila: Rua dos Ofícios e horário real (T84)
+- `villageMap.ts`: Forja do Ferreiro (pedra, telhado cinza) e Botica (enxaimel, telhado vermelho) ao sul da estrada,
+  com a rua passando na frente das portas. Porta + E abre o Ferreiro e a Botica.
+- `village3d.ts`: chaminé com fumaça (`smoke`), fornalha com luz que pulsa, bigorna, placas novas (`hdForgeSign`,
+  `hdPotionSign` em `hdArt.ts`); prédio translúcido com o herói atrás (`fadeOccluders`).
+- `dayCycle.ts`: luz do dia pela hora real (cor do céu e da névoa, luz ambiente, lua que vira sol, janelas e
+  lampiões, vagalumes e lanternas só de noite); `GameClock` na HUD. No modo teste, `?hora=18` fixa a hora.
+
+### Arredores da vila em voxel (T85)
+`src/game/villageProps.ts` monta em blocos (sem arte de terceiros) o que o mapa (`villageMap.ts`: `props`, `herds`,
+tiles `CROP`/`SOIL`/`DIRT`/`ORCHARD`/`PROP`) pede: plantação, pomar, barril, caixote, feno, poço (balde sobe e desce),
+banco, barraca da feira, placa, canteiro, espantalho, cocho, galinheiro, celeiro, moinho (pás giram); e bichos que
+passeiam, comem e bicam (vaca, ovelha, porco, galinha, pato no lago). Celeiro e moinho ficam translúcidos com o herói
+atrás (materiais próprios). Chão: terra arada, trilha de terra e meio-fio de pedra nas estradas (`hdArt.ts`).
+No modo teste, `window.__tiquestVila.teleport(x, y)` leva o herói a uma casa (para fotografar).
+
 ### Poções e frascos
 Vêm do pacote **"RPG potions 16x16"** do OpenGameArt (Bonsaiheldin; frascos com máscara de líquido por Borka223;
 CC-BY-SA 3.0, créditos no jogo). O líquido é pintado na máscara com sombra e brilho:

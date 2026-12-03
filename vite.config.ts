@@ -20,5 +20,7 @@ export default defineConfig(({ mode }) => ({
     environment: 'jsdom',
     globals: true,
     setupFiles: ['./src/test/setup.ts'],
+    // A API (server/api) tem testes próprios, contra Postgres: `cd server/api && npm test`.
+    exclude: ['**/node_modules/**', '**/dist/**', 'server/**'],
   },
 }));

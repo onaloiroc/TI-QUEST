@@ -52,6 +52,27 @@ describe('GridWorld', () => {
     expect(path.some((p) => p.x === 36 && p.y === 17)).toBe(true);
   });
 
+  it('o arvoredo não fecha o caminho: dá para chegar em toda porta, poste e colega', () => {
+    const w = world();
+    const alvos = [
+      ...map.places.map((p) => ({ nome: p.id, pos: p.door })),
+      ...map.npcSpots.map((p, i) => ({ nome: `colega ${i}`, pos: p })),
+      ...map.lamps.map((p, i) => ({ nome: `poste ${i}`, pos: p })),
+    ];
+    const longe = alvos.filter((a) => !w.findPath(map.spawn, a.pos)?.length).map((a) => a.nome);
+    expect(longe).toEqual([]);
+  });
+
+  it('nenhum objeto da vila cai em cima de porta ou da ponte', () => {
+    // A ponte é o único atalho pelo rio: um barril em cima dela corta a vila em duas.
+    const proibido = new Set([...map.places.map((p) => `${p.door.x},${p.door.y}`), '36,17', '37,17', '38,17', '35,17']);
+    const emcima: string[] = [];
+    for (const p of map.props)
+      for (let y = p.y; y < p.y + p.h; y++)
+        for (let x = p.x; x < p.x + p.w; x++) if (proibido.has(`${x},${y}`)) emcima.push(`${p.kind} em ${x},${y}`);
+    expect(emcima).toEqual([]);
+  });
+
   it('quem passeia não sai do raio da casa de origem', () => {
     let seed = 1;
     const w = new GridWorld(map, () => ((seed = (seed * 16807) % 2147483647) / 2147483647));

@@ -57,6 +57,11 @@ efeitos em `src/game/battleVfx.ts` (números, tremida) e `src/game/spellFx.ts` (
   perfeita e na vitória; tremor de tela que acumula e se acalma sozinho.
 - **Números:** danos no mesmo alvo no mesmo instante viram um número só; dano contínuo aparece em lilás.
 
+## Vigor da esquiva (T89)
+A esquiva gasta **vigor** (barra verde, embaixo da mana): 100 no máximo, 34 por esquiva, e volta 26 por segundo
+depois de 0,6 s sem esquivar. Dá para encadear duas esquivas; sem vigor, a barra pisca e avisa "sem vigor!".
+Esquiva perfeita devolve 18 de vigor (além da mana).
+
 ## Mana, poções e moedas
 - Cada **ataque básico gasta 2 de mana**; cada poder tem seu custo. A mana volta sozinha (2,5 por segundo).
   Atacando sem parar, a mana acaba. Aí entram as poções, ou é preciso esperar recuperar.

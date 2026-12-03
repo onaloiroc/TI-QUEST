@@ -145,6 +145,19 @@ async function filmFoe(id: string) {
       if (s.t >= k * 0.5 + 0.1) { snap(r, s, strip, 8.5, 5.2, 10, 6.5, `${s.t.toFixed(1)}s ${s.enemies[0]?.state ?? ''}`, z); k++; }
     }
   }
+  // 1b) andar quadro a quadro (o pé tem que acompanhar o chão) e herói parado respirando
+  {
+    const r = new ArenaRenderer(stage, appearance); const s = mk();
+    s.enemies[0]!.x = 3; s.enemies[0]!.attackCd = 999; s.enemies[0]!.specialT = 999;
+    r.render(s, 0); await wait(300); r.render(s, 0);
+    h3(`${id} · andar quadro a quadro (1/20 s)`); const strip = row();
+    let k = 0;
+    for (let i = 0; i < 4 * 120 && k < 16; i++) {
+      s.hero.x = 13; s.hero.y = 5.5; s.enemies[0]!.attackCd = 999;
+      feed(r, s, step(s, { ...IDLE_INPUT }, DT));
+      if (s.t >= k * 0.05 + 0.3) { const e = s.enemies[0]!; snap(r, s, strip, e.x, e.y - 0.6, 2.6, 2.8, `${Math.round(s.t * 1000)}`, z * 2.2); k++; }
+    }
+  }
   // 2) ataque em câmera lenta: do começo do preparo até 0,9 s depois do golpe
   {
     const r = new ArenaRenderer(stage, appearance); const s = mk();

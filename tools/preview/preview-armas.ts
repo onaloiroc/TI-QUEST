@@ -30,7 +30,7 @@ function snap(r: ArenaRenderer, s: ArenaState, strip: HTMLElement, label: string
   strip.appendChild(c);
 }
 
-async function film(id: WeaponId, rarity: Rarity, dir: { x: number; y: number }, mode: 'combo' | 'cast' | 'walk') {
+async function film(id: WeaponId, rarity: Rarity, dir: { x: number; y: number }, mode: 'combo' | 'cast' | 'walk' | 'idle') {
   const classId = WC[id]!;
   const character = { ...SEED_CHARACTERS[0]!, id: 'p', classId, weapon: id };
   const appearance = CLASS_LOOK[classId];
@@ -61,7 +61,7 @@ async function film(id: WeaponId, rarity: Rarity, dir: { x: number; y: number },
   try {
     const ws = (q.get('w') ?? 'livro,cajado,cajado_nodoso').split(',') as WeaponId[];
     const dirs = { r: { x: 1, y: 0 }, l: { x: -1, y: 0 }, d: { x: 0, y: 1 }, u: { x: 0, y: -1 } };
-    for (const w of ws) for (const d of (q.get('d') ?? 'r,d,u').split(',') as (keyof typeof dirs)[]) await film(w, (q.get('r') ?? 'comum') as Rarity, dirs[d], (q.get('m') ?? 'combo') as 'combo' | 'cast' | 'walk');
+    for (const w of ws) for (const d of (q.get('d') ?? 'r,d,u').split(',') as (keyof typeof dirs)[]) await film(w, (q.get('r') ?? 'comum') as Rarity, dirs[d], (q.get('m') ?? 'combo') as 'combo' | 'cast' | 'walk' | 'idle');
   } catch (err) { h3(String(err)); console.error(err); }
   document.title = 'ready';
 })();

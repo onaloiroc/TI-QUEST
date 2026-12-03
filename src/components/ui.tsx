@@ -54,18 +54,25 @@ const CLASS_ICONS: Record<ClassDefinition['icon'], typeof Bot> = {
   staff: Wand2, shield: Shield, bug: Bug, hammer: Hammer, network: Network, heart: HeartHandshake, flask: FlaskConical, cloud: Cloud, eye: Eye, cpu: Cpu,
 };
 
+/** Brasões das classes em pixel art (arte do time feita no ChatGPT, tools/import_gpt_art.py). */
+const CRESTS = import.meta.glob<string>('../assets/ui/brasoes/*.png', { eager: true, query: '?url', import: 'default' });
+const crestOf = (classId: ClassId) => CRESTS[`../assets/ui/brasoes/${classId}.png`];
+
 export function ClassBadge({ classId, compact }: { classId: ClassId; compact?: boolean }) {
   const c = CLASSES[classId];
   const Icon = CLASS_ICONS[c.icon];
+  const crest = crestOf(classId);
   return (
     <span className={`chip ${BORDER[c.color]} ${TEXT[c.color]} bg-black/20`}>
-      <Icon className="h-3 w-3" />
+      {crest ? <img src={crest} alt="" aria-hidden className="h-5 w-5 [image-rendering:pixelated]" /> : <Icon className="h-3 w-3" />}
       {compact ? c.name.split(' ')[0] : c.name}
     </span>
   );
 }
 
 export function ClassIcon({ classId, className }: { classId: ClassId; className?: string }) {
+  const crest = crestOf(classId);
+  if (crest) return <img src={crest} alt="" aria-hidden className={`${className ?? ''} object-contain [image-rendering:pixelated]`} />;
   const Icon = CLASS_ICONS[CLASSES[classId].icon];
   return <Icon className={className} />;
 }

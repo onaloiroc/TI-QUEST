@@ -393,6 +393,30 @@ describe('arena em tempo real', () => {
   }, 60000);
 });
 
+describe('vigor da esquiva', () => {
+  it('cada esquiva gasta vigor; sem vigor não esquiva e avisa; o vigor volta sozinho', () => {
+    const s = start('guardiao_firewall', { practice: true });
+    s.enemies[0]!.attackCd = 999;
+    const h = s.hero;
+    expect(h.stamina).toBe(RULES.staminaMax);
+    let rolls = 0;
+    const seen: ArenaEvent[] = [];
+    for (let t = 0; t < 3; t += DT) {
+      const ev = step(s, { ...IDLE_INPUT, move: { x: 1, y: 0 }, dodge: true }, DT);
+      rolls += ev.filter((e) => e.t === 'roll').length;
+      seen.push(...ev);
+    }
+    // 100 de vigor, 34 por esquiva: 2 seguidas, e só volta a esquivar depois de recuperar
+    expect(rolls).toBeGreaterThanOrEqual(2);
+    expect(rolls).toBeLessThan(Math.ceil(3 / (RULES.rollCooldown + RULES.rollTime)) + 1);
+    expect(seen.some((e) => e.t === 'tired')).toBe(true);
+    const low = h.stamina;
+    run(s, 3);
+    expect(h.stamina).toBeGreaterThan(low);
+    expect(h.stamina).toBeLessThanOrEqual(h.maxStamina);
+  });
+});
+
 describe('eventos para os efeitos visuais', () => {
   it('poderes dizem a origem: nova, cone, golpes em área, escudo e reforço', () => {
     const s = start('guardiao_firewall', { level: 10, practice: true });

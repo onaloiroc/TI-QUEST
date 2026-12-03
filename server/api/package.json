@@ -1,0 +1,31 @@
+{
+  "name": "tiquest-api",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Backend do TI QUEST (VPS): API Fastify + Postgres, login único com o GRTI, webhook de chamados e tempo real (SSE).",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "dev": "node --env-file-if-exists=.env --watch --import tsx src/index.ts",
+    "build": "node scripts/build.mjs",
+    "start": "node dist/index.js",
+    "migrate": "node dist/migrate.js",
+    "seed:exams": "node dist/seedExams.js",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@fastify/cors": "^11.0.0",
+    "fastify": "^5.2.0",
+    "pg": "^8.13.1",
+    "zod": "^3.24.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/pg": "^8.11.10",
+    "esbuild": "^0.24.2",
+    "tsx": "^4.19.2",
+    "typescript": "^5.6.3",
+    "vitest": "^3.0.5"
+  }
+}

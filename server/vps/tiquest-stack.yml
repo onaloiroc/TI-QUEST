@@ -1,0 +1,41 @@
+# TI QUEST na VPS (T80) — stack do Docker Swarm, atrás do Traefik que já roda na VPS.
+# Deploy: server/vps/deploy.sh (constrói a imagem na VPS e faz `docker stack deploy`).
+# Valores conferidos no inventário de 02/12/2026: Traefik v2.11 em swarm, rede cearagps_net,
+# entrypoint websecure, resolver letsencryptresolver. Só o DOMÍNIO precisa ser definido (TIQUEST_API_HOST).
+version: "3.8"
+
+services:
+  api:
+    image: tiquest-api:${TAG:?defina TAG}
+    env_file: ../api/.env                  # segredos só aqui, na VPS (nunca no git)
+    networks: [cearagps_net]
+    read_only: true
+    tmpfs: [/tmp]
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+    deploy:
+      replicas: 1
+      restart_policy: { condition: on-failure, delay: 5s, max_attempts: 10 }
+      update_config: { order: start-first, failure_action: rollback, monitor: 30s }
+      rollback_config: { order: start-first }
+      resources:
+        limits: { memory: 384M }
+      labels:
+        - traefik.enable=true
+        - traefik.docker.network=cearagps_net
+        - traefik.http.routers.tiquest-api.rule=Host(`${TIQUEST_API_HOST:?defina TIQUEST_API_HOST}`)
+        - traefik.http.routers.tiquest-api.entrypoints=websecure
+        - traefik.http.routers.tiquest-api.tls.certresolver=letsencryptresolver
+        - traefik.http.services.tiquest-api.loadbalancer.server.port=8080
+        # Cabeçalhos de segurança e limite de requisições na borda.
+        - traefik.http.routers.tiquest-api.middlewares=tiquest-sec,tiquest-rl
+        - traefik.http.middlewares.tiquest-sec.headers.stsSeconds=31536000
+        - traefik.http.middlewares.tiquest-sec.headers.contentTypeNosniff=true
+        - traefik.http.middlewares.tiquest-sec.headers.referrerPolicy=no-referrer
+        - traefik.http.middlewares.tiquest-rl.ratelimit.average=20
+        - traefik.http.middlewares.tiquest-rl.ratelimit.burst=40
+
+networks:
+  cearagps_net:
+    external: true
