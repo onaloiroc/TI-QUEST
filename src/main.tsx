@@ -21,7 +21,8 @@ createRoot(document.getElementById('root')!).render(
         <App />
       </MemoryRouter>
     ) : (
-      <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+      // `basename` acompanha o `base` do Vite: '/' no dev e na VPS, '/TI-QUEST/' na prévia do GitHub Pages.
+      <BrowserRouter basename={import.meta.env.BASE_URL} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
         {SERVER_MODE ? <ServerGate><App /></ServerGate> : <App />}
       </BrowserRouter>
     )}

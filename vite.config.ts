@@ -6,6 +6,9 @@ declare const process: { env: Record<string, string | undefined> };
 
 export default defineConfig(({ mode }) => ({
   plugins: [react()],
+  // Endereço de onde o jogo é servido. Vazio = raiz (dev e VPS). O GitHub Pages do fork serve de uma subpasta
+  // (`/TI-QUEST/`), e sem isto todo caminho de script e de imagem sai errado.
+  base: process.env.VITE_BASE || '/',
   // `vite --mode teste` (npm run dev:teste): modo de teste (9999 moedas, botões de raridade) sem variável de
   // ambiente, igual no Windows e no Linux.
   // Versão do jogo (package.json) e build (commit), mostradas discretamente no canto da tela.
