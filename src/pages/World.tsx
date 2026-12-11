@@ -41,7 +41,7 @@ import ItemIcon from '../components/ItemIcon';
 import GearSection from './GearPanel';
 import InventoryPanel from './InventoryPanel';
 import SoundToggle from '../components/SoundToggle';
-import TouchPad from '../components/TouchPad';
+import TouchPad, { IS_TOUCH } from '../components/TouchPad';
 import { sound } from '../game/audio';
 import { CLASS_WEAPONS, RARITY_COLOR, RARITY_LABEL, WEAPON_TYPES, canUpgrade, equippedWeapon, pendingWeaponRewards, weaponStats } from '../domain/weapons';
 import { PlayerQuestActions, lastGmNote } from '../components/quests';
@@ -353,7 +353,7 @@ function WorldScreen() {
   const cls = CLASSES[active.classId];
 
   return (
-    <div className="fixed inset-0 overflow-hidden bg-[#1b2a14] font-fell text-parchment">
+    <div className="tela-jogo fixed inset-0 overflow-hidden bg-[#1b2a14] font-fell text-parchment">
       <Suspense fallback={<div className="grid h-full place-items-center font-tome text-xl text-gilt">Abrindo os portões da vila…</div>}>
         <GameCanvas data={worldData} />
       </Suspense>
@@ -362,21 +362,26 @@ function WorldScreen() {
       {/* HUD: personagem */}
       {/* HUD de cima: herói à esquerda e temporada à direita na MESMA linha, senão em tela estreita um cobre o outro */}
       <div className="pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between gap-2 p-3 sm:p-4" style={{ paddingTop: 'max(12px, env(safe-area-inset-top))' }}>
-        <div className="hud-frame pointer-events-auto flex min-w-0 items-center gap-3 px-3 py-2">
-          <div className="grid h-11 w-11 place-items-center rounded-md border-2 border-gilt/70 bg-black/40 font-tome text-lg font-bold text-gilt" aria-label={`Nível ${progress.level}`}>
+        {/*
+          No celular tudo aqui encolhe (T146): o selo do nível ia a 44 px e a barra de XP tinha 96 px fixos, e
+          os dois juntos não deixavam largura nenhuma para o nome — "Isabelle" saía "Isa…" num aparelho de
+          375 px. Com o selo em 36 px e a barra acompanhando a coluna, o nome inteiro cabe.
+        */}
+        <div className="hud-frame pointer-events-auto flex min-w-0 items-center gap-2 px-3 py-2 sm:gap-3">
+          <div className="grid h-9 w-9 shrink-0 place-items-center rounded-md border-2 border-gilt/70 bg-black/40 font-tome text-base font-bold text-gilt sm:h-11 sm:w-11 sm:text-lg" aria-label={`Nível ${progress.level}`}>
             {progress.level}
           </div>
           <div className="min-w-0">
             <p className="truncate font-tome text-sm font-bold text-parchment">{active.employeeDisplayName}</p>
             <p className="truncate text-xs text-parchment/70">{cls.name}</p>
-            <div className="mt-1 h-1.5 w-24 overflow-hidden rounded-full bg-black/50 ring-1 ring-gilt/40 sm:w-36" role="progressbar" aria-valuenow={progress.intoLevel} aria-valuemax={progress.needed} aria-label="Experiência">
+            <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-black/50 ring-1 ring-gilt/40 sm:w-36" role="progressbar" aria-valuenow={progress.intoLevel} aria-valuemax={progress.needed} aria-label="Experiência">
               <div className="h-full bg-gradient-to-r from-[#c9a24a] to-[#f6e3a1]" style={{ width: `${progress.ratio * 100}%` }} />
             </div>
           </div>
         </div>
 
         {/* Temporada e som */}
-        <div className="flex max-w-[62%] shrink-0 flex-wrap items-start justify-end gap-2 sm:max-w-none">
+        <div className="flex max-w-[52%] shrink-0 flex-wrap items-start justify-end gap-2 sm:max-w-none">
         {TEST_MODE && <span className="hud-frame px-2 py-1 font-tome text-xs font-bold uppercase tracking-widest text-[#ff9f43]" title="Versão de teste: 9.999 moedas e raridade livre no Ferreiro">Modo teste</span>}
         <SoundToggle className="pointer-events-auto" />
         {SERVER_MODE && <LiveCount meId={active.id} />}
@@ -391,9 +396,10 @@ function WorldScreen() {
 
       {/* Aviso de interação */}
       {hint && !paused && (
-        <div className="pointer-events-none absolute inset-x-0 bottom-28 flex justify-center px-4">
+        <div className={`pointer-events-none absolute inset-x-0 flex justify-center px-4 ${IS_TOUCH ? 'bottom-40 sm:bottom-28' : 'bottom-28'}`}>
           <div className="hud-frame flex items-center gap-2 px-4 py-2 text-sm">
-            <kbd className="rounded border border-gilt/60 bg-black/40 px-1.5 font-tome text-xs text-gilt">E</kbd>
+            {/* No celular não existe tecla E: quem interage é o botão da mão, no canto. */}
+            {!IS_TOUCH && <kbd className="rounded border border-gilt/60 bg-black/40 px-1.5 font-tome text-xs text-gilt">E</kbd>}
             <span>{hint}</span>
           </div>
         </div>
@@ -403,7 +409,8 @@ function WorldScreen() {
       {!paused && <TouchPad />}
 
       {/* Ajuda de controles */}
-      {!paused && (
+      {/* Num celular deitado o `md:` ainda vale (812 px de largura), e a ajuda falava de tecla que não existe. */}
+      {!paused && !IS_TOUCH && (
         <p className="pointer-events-none absolute bottom-4 left-4 hidden text-xs text-parchment/70 [text-shadow:0_1px_2px_#000] md:block">
           Setas ou WASD para andar · E para interagir
         </p>
@@ -1088,7 +1095,11 @@ function PowerBar({ classId, level }: { classId: Parameters<typeof powersOf>[0];
           </div>
         </div>
       )}
-      <div className="absolute bottom-20 right-3 flex gap-1.5 sm:bottom-4 sm:right-4" style={{ paddingBottom: 'env(safe-area-inset-bottom)' }} aria-label="Poderes">
+      {/*
+        No toque a barra sobe e, deitado, encosta à esquerda do botão de interagir (T146): medido em 375×812 e
+        em 812×375, o botão da mão cobria os dois últimos poderes nas duas posições antigas.
+      */}
+      <div className={`absolute flex gap-1.5 ${IS_TOUCH ? 'bottom-24 right-3 sm:bottom-4 sm:right-[5.5rem]' : 'bottom-20 right-3 sm:bottom-4 sm:right-4'}`} style={{ paddingBottom: 'env(safe-area-inset-bottom)' }} aria-label="Poderes">
         {powers.map((p, i) => {
           const open = isUnlocked(p, level);
           return (

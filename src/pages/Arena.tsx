@@ -4,6 +4,7 @@ import PxIcon, { type PxIconName } from '../components/PxIcon';
 import { addGhosts, applyRaidHp, raidKillReward, applyRemoteAttack, applyRemoteMobs, heroShotsSince, canCast, canRoll, createArena, createHunt, mergeExtra, nearestEnemy, raidMobsOf, RULES, step, type ArenaEvent, type ArenaInput, type ArenaState } from '../domain/arena';
 import { sound } from '../game/audio';
 import { IS_TOUCH } from '../game/pointerMode';
+import { knob, prendeDedo, STICK, stickVector } from '../game/stick';
 import { CREATURE_VOICE, creatureOfEnemy } from '../game/lpcMonsters';
 import SoundToggle from '../components/SoundToggle';
 import { gearExtra } from '../domain/gear';
@@ -39,6 +40,14 @@ const DT = 1 / 60;
 const DIFFICULTY_LABEL: Record<Quest['difficulty'], string> = { EASY: 'Fraco', MEDIUM: 'Comum', HARD: 'Perigoso', BOSS: 'Chefe' };
 /** Aparelho só de toque: a regra mora em `game/pointerMode.ts` (tela sensível ao toque com mouse não conta). */
 const TOUCH = IS_TOUCH;
+/**
+ * Tamanho dos espaços da coluna da direita (poções, pausa, som).
+ *
+ * No toque eles ficam em 44 px também na tela deitada. Com os 48 px do `sm:` a coluna media 5 espaços mais as
+ * folgas, 292 px, e encostava no botão de ataque num celular de 812×375 — medido no navegador, não chutado.
+ * Em 44 px a coluna fecha em 252 px e sobram 17 px de folga.
+ */
+const COLUNA_SLOT = IS_TOUCH ? 'h-11 w-11' : 'h-11 w-11 sm:h-12 sm:w-12';
 const today = () => new Date().toISOString().slice(0, 10);
 
 type Hud = {
@@ -517,12 +526,12 @@ export default function ArenaScreen({ quest, tickets = [], field = false, raid =
     let my = (k.has('s') || k.has('arrowdown') ? 1 : 0) - (k.has('w') || k.has('arrowup') ? 1 : 0);
     const j = joy.current;
     if (j) {
-      const dx = j.x - j.ox;
-      const dy = j.y - j.oy;
-      const l = Math.hypot(dx, dy);
-      if (l > 8) {
-        mx = dx / Math.max(l, 40);
-        my = dy / Math.max(l, 40);
+      // Zona morta e raio vêm de `game/stick.ts`, o mesmo do direcional da vila: a força sai de 0 na borda da
+      // zona morta e chega a 1 no raio, sem o pulo que fazia o herói arrancar (T146).
+      const v = stickVector(j.x - j.ox, j.y - j.oy);
+      if (v.force > 0) {
+        mx = v.x;
+        my = v.y;
       }
     }
     const m = mouse.current;
@@ -897,6 +906,9 @@ export default function ArenaScreen({ quest, tickets = [], field = false, raid =
     if (e.pointerType === 'touch') {
       const p = local(e);
       if (p.x < (canvasRef.current?.clientWidth ?? 0) * 0.55 && !joy.current) {
+        // Sem prender o ponteiro, deslizar o polegar para fora do canvas (ou por cima de um botão) entregava o
+        // dedo a outro elemento, o `pointercancel` vinha sozinho e o herói ficava andando sem comando (T146).
+        prendeDedo(e.currentTarget, e.pointerId);
         joy.current = { id: e.pointerId, ox: p.x, oy: p.y, x: p.x, y: p.y };
         setJoyView({ ...joy.current });
       }
@@ -941,7 +953,7 @@ export default function ArenaScreen({ quest, tickets = [], field = false, raid =
   const hpPct = hud ? hud.hp / hud.maxHp : 1;
 
   return (
-    <div className="fixed inset-0 z-30 select-none overflow-hidden bg-[#120d09] font-fell text-parchment" role="dialog" aria-label={monster ? `Arena contra ${monster.archetype.name}` : 'Campos de Caça'}>
+    <div className="tela-jogo fixed inset-0 z-30 select-none overflow-hidden bg-[#120d09] font-fell text-parchment" role="dialog" aria-label={monster ? `Arena contra ${monster.archetype.name}` : 'Campos de Caça'}>
       <div ref={wrapRef} className="absolute inset-0">
         <canvas
           ref={canvasRef}
@@ -961,7 +973,7 @@ export default function ArenaScreen({ quest, tickets = [], field = false, raid =
 
       {/* Chefe (Torre) ou placar da caça */}
       {hunting && hud?.hunt && (
-        <div className="pointer-events-none absolute inset-x-0 top-0 flex justify-center px-3 pt-2 sm:pl-[calc(min(46vw,260px)+1.5rem)] sm:pr-[5.5rem]" style={{ paddingTop: 'max(8px, env(safe-area-inset-top))' }}>
+        <div className="pointer-events-none absolute inset-x-0 top-0 flex justify-center px-3 pr-[62px] pt-2 sm:pl-[calc(min(46vw,260px)+1.5rem)] sm:pr-[5.5rem]" style={{ paddingTop: 'max(8px, env(safe-area-inset-top))' }}>
           <div className="px-plate px-plate--caca w-full max-w-xl px-3 py-1.5">
             <div className="flex items-baseline justify-between gap-2">
               <p className="truncate font-tome text-sm font-bold">{raid ? `Raid em grupo · ${hud.hunt.tickets}/${stateRef.current?.hunt?.field?.total ?? 0}` : field ? `Campo dos Chamados · ${hud.hunt.tickets}/${stateRef.current?.hunt?.field?.total ?? 0}` : 'Campos de Caça'}</p>
@@ -982,7 +994,7 @@ export default function ArenaScreen({ quest, tickets = [], field = false, raid =
         </div>
       )}
       {monster && quest && (
-      <div className="pointer-events-none absolute inset-x-0 top-0 flex justify-center px-3 pt-2 sm:pl-[calc(min(46vw,260px)+1.5rem)] sm:pr-[5.5rem]" style={{ paddingTop: 'max(8px, env(safe-area-inset-top))' }}>
+      <div className="pointer-events-none absolute inset-x-0 top-0 flex justify-center px-3 pr-[62px] pt-2 sm:pl-[calc(min(46vw,260px)+1.5rem)] sm:pr-[5.5rem]" style={{ paddingTop: 'max(8px, env(safe-area-inset-top))' }}>
         <div className="px-plate px-plate--chefe flex w-full max-w-xl items-center gap-2 px-3 py-1.5">
           <div className="min-w-0 flex-1">
           <div className="flex items-baseline justify-between gap-2">
@@ -1002,8 +1014,12 @@ export default function ArenaScreen({ quest, tickets = [], field = false, raid =
       </div>
       )}
 
-      {/* Herói */}
-      <div className="pointer-events-none absolute left-2 top-[78px] w-[min(46vw,260px)] sm:left-4 sm:top-4">
+      {/*
+        Herói. Em tela estreita ele desce para debaixo da chapa de cima, que é mais alta na caça (placar com
+        duas barras: 106 px medidos em 375×812) do que na Torre (chapa do chefe, 70 px). Com os 78 px fixos de
+        antes o painel do herói subia por cima do placar e comia a linha de abates.
+      */}
+      <div className={`pointer-events-none absolute left-2 w-[min(46vw,260px)] sm:left-4 sm:top-4 ${hunting ? 'top-[120px]' : 'top-[78px]'}`}>
         <div className="px-plate px-plate--heroi px-2.5 py-2">
           <div className="flex items-center gap-2">
             <WeaponIcon weapon={weaponId} rarity={weapon.rarity} size={28} />
@@ -1020,13 +1036,14 @@ export default function ArenaScreen({ quest, tickets = [], field = false, raid =
       </div>
 
       {/* Poções */}
-      <div className="absolute right-2 top-[78px] flex flex-col gap-1.5 sm:right-4 sm:top-4">
+      {/* Deitado, o entalhe do aparelho fica na lateral: sem o `safe-area-inset-right` a coluna some nele. */}
+      <div className="absolute top-[78px] flex flex-col gap-1.5 sm:top-4" style={{ right: 'max(12px, env(safe-area-inset-right))' }}>
         {ITEM_LIST.map((it) => (
           <button
             key={it.id}
             onClick={() => drinkBtn(it.id)}
             disabled={!hud || hud.items[it.id] <= 0}
-            className="px-slot relative flex h-11 w-11 items-center justify-center disabled:opacity-40 sm:h-12 sm:w-12"
+            className={`px-slot relative flex items-center justify-center disabled:opacity-40 ${COLUNA_SLOT}`}
             title={`${it.name}: ${it.effect} (tecla ${it.key})`}
             aria-label={`${it.name}, ${hud?.items[it.id] ?? 0} na bolsa`}
           >
@@ -1035,10 +1052,10 @@ export default function ArenaScreen({ quest, tickets = [], field = false, raid =
             {!TOUCH && <span className="absolute left-1 top-0 font-tome text-xs text-parchment/50">{it.key}</span>}
           </button>
         ))}
-        <button onClick={() => setPaused(true)} className="px-slot mt-1 grid h-11 w-11 place-items-center sm:h-12 sm:w-12" aria-label="Pausar">
+        <button onClick={() => setPaused(true)} className={`px-slot mt-1 grid place-items-center ${COLUNA_SLOT}`} aria-label="Pausar">
           <PxIcon name="pausa" className="h-6 w-6" />
         </button>
-        <SoundToggle className="mt-1 !h-11 !w-11 sm:!h-12 sm:!w-12" />
+        <SoundToggle className={`mt-1 ${TOUCH ? '!h-11 !w-11' : '!h-11 !w-11 sm:!h-12 sm:!w-12'}`} />
       </div>
 
       {banner && (
@@ -1055,7 +1072,12 @@ export default function ArenaScreen({ quest, tickets = [], field = false, raid =
       {/* Barra de poderes + ataque */}
       <div className="absolute inset-x-0 bottom-0 flex items-end justify-between gap-2 p-2 sm:justify-center sm:p-4" style={{ paddingBottom: 'max(10px, env(safe-area-inset-bottom))' }}>
         {!TOUCH && <p className="pointer-events-none absolute bottom-[86px] left-4 hidden text-xs text-parchment/60 [text-shadow:0_1px_2px_#000] lg:block">WASD anda · mouse mira · segure o clique (ou J) para o combo · Espaço, Shift ou botão direito esquiva · 1–4 poderes · Q/E/R poções · Esc pausa</p>}
-        <div className={`flex gap-1.5 ${TOUCH ? 'ml-auto flex-wrap justify-end' : ''}`} style={TOUCH ? { maxWidth: 200 } : undefined}>
+        {/*
+          No toque os quatro poderes ficam numa linha só. O `maxWidth: 200` de antes quebrava a fila em duas
+          mesmo com 812 px de tela deitado, e em pé jogava o quarto poder para baixo do botão de esquiva — os
+          dois medidos no navegador. Em 375 px a conta fecha: 4×44 + 3×6 + 8 + 56 + 8 + 80 = 346 de 359 úteis.
+        */}
+        <div className={`flex gap-1.5 ${TOUCH ? 'ml-auto justify-end' : ''}`}>
           {powers.map((p, i) => (
             <SkillButton key={p.id} power={p} index={i} level={level} practice={practice} hud={hud} state={s} onCast={() => castPower(p.id)} />
           ))}
@@ -1088,11 +1110,13 @@ export default function ArenaScreen({ quest, tickets = [], field = false, raid =
 
       {/* Joystick (toque) */}
       {joyView && (
-        <div className="pointer-events-none absolute" style={{ left: joyView.ox - 50, top: joyView.oy - 50 }}>
-          <div className="h-[100px] w-[100px] rounded-full border-2 border-gilt/50 bg-black/25" />
+        <div className="pointer-events-none absolute" style={{ left: joyView.ox - STICK.radius, top: joyView.oy - STICK.radius }}>
+          <div className="rounded-full border-2 border-gilt/50 bg-black/25" style={{ width: STICK.radius * 2, height: STICK.radius * 2 }} />
           <div
-            className="absolute h-11 w-11 rounded-full border-2 border-gilt bg-gilt/30"
-            style={{ left: 28 + clampJoy(joyView.x - joyView.ox), top: 28 + clampJoy(joyView.y - joyView.oy) }}
+            className="absolute h-12 w-12 rounded-full border-2 border-gilt bg-gilt/30"
+            // O punho para no mesmo raio em que a força chega ao máximo: antes o desenho travava em 36 px e a
+            // conta só saturava em 40, então o dedo continuava andando com o punho já parado.
+            style={{ left: STICK.radius - 24 + knob(joyView.x - joyView.ox, joyView.y - joyView.oy).x, top: STICK.radius - 24 + knob(joyView.x - joyView.ox, joyView.y - joyView.oy).y }}
           />
         </div>
       )}
@@ -1187,7 +1211,6 @@ export default function ArenaScreen({ quest, tickets = [], field = false, raid =
   );
 }
 
-const clampJoy = (v: number) => Math.max(-36, Math.min(36, v));
 
 const BAR_IMG = import.meta.glob<string>('../assets/ui/gpt_bar_*.png', { eager: true, query: '?url', import: 'default' });
 const bar = (n: string) => BAR_IMG[`../assets/ui/gpt_bar_${n}.png`];
@@ -1245,7 +1268,12 @@ function Bar({ label, icon, fill, value, max, extra = 0, low = false, flash = fa
           {extra > 0 && <img src={bar('shield')} alt="" className="absolute inset-y-0 right-0 h-full opacity-80 [image-rendering:pixelated]" style={{ width: `${Math.min(1, extra / max) * 100}%` }} />}
         </div>
       </div>
-      <p className={`text-xs ${flash ? 'text-[#ff9f6b]' : 'text-parchment/70'}`}>
+      {/*
+        Em tela estreita a linha escrita some e só a barra fica (T146). Com as três linhas o painel do herói
+        media 200 px de altura — metade de um celular deitado. Quem luta lê o quanto a barra encheu, não o
+        número; o número continua no leitor de tela, pelo `aria-valuenow` da barra.
+      */}
+      <p className={`barra-rotulo text-xs ${flash ? 'text-[#ff9f6b]' : 'text-parchment/70'}`}>
         {label} {value}/{max}{extra > 0 ? ` · escudo ${extra}` : ''}{flash ? ' · sem vigor!' : hint && low ? ` · espere para a ${hint}` : ''}
       </p>
     </div>
@@ -1266,7 +1294,8 @@ function SkillButton({ power, index, level, practice, hud, state, onCast }: { po
       disabled={!open}
       title={open ? `${power.name} — ${power.effect} (${power.mana} de mana, recarga ${power.cooldown}s)` : `${power.name}: libera no nível ${power.unlockLevel}`}
       aria-label={open ? `${power.name}, ${power.mana} de mana${!TOUCH ? `, tecla ${index + 1}` : ''}` : `${power.name} bloqueado até o nível ${power.unlockLevel}`}
-      className={`px-slot relative grid h-12 w-12 place-items-center overflow-hidden sm:h-14 sm:w-14 ${open ? '' : 'opacity-50'}`}
+      // No toque o poder é 44 px em pé (é o que cabe na linha ao lado da esquiva e do ataque) e volta a 56 deitado.
+      className={`px-slot relative grid place-items-center overflow-hidden sm:h-14 sm:w-14 ${TOUCH ? 'h-11 w-11' : 'h-12 w-12'} ${open ? '' : 'opacity-50'}`}
       style={ready ? { boxShadow: `inset 0 0 14px ${power.color}66, 0 0 10px ${power.color}44` } : undefined}
     >
       {open ? <PowerIcon power={power} className={`h-10 w-10 ${noMana || cd > 0 ? 'opacity-40' : ''}`} /> : <PxIcon name="cadeado" className="h-5 w-5 opacity-80" />}
@@ -1286,8 +1315,12 @@ function SkillButton({ power, index, level, practice, hud, state, onCast }: { po
 
 function Overlay({ children }: { children: ReactNode }) {
   return (
-    <div className="absolute inset-0 z-40 grid place-items-center bg-black/60 p-4">
-      <div className="hud-frame w-full max-w-md px-6 py-5 text-center" role="alertdialog">{children}</div>
+    <div className="absolute inset-0 z-40 grid place-items-center overflow-hidden bg-black/60 p-4">
+      {/*
+        Celular deitado (T146): com 375 px de altura o resumo da caçada não cabia e era cortado em cima e
+        embaixo — o título sumia. `max-h-full` + rolagem deixam ler tudo sem mexer no desenho da janela.
+      */}
+      <div className="hud-frame max-h-full w-full max-w-md overflow-y-auto px-6 py-5 text-center" role="alertdialog">{children}</div>
     </div>
   );
 }

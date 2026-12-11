@@ -16,8 +16,36 @@
 
 :root { color-scheme: dark; font-synthesis: none; }
 
+/*
+ * Celular (T146): nada de zoom, nem de arrasto da página.
+ *
+ * `touch-action: pan-x pan-y` deixa rolar a lista de missões e tira as duas formas de zoom — o de dois
+ * toques e o de pinça —, que é o que a marca do `index.html` sozinha não garante (o Safari do iPhone
+ * ignora `user-scalable=no` desde o iOS 10). `overscroll-behavior` tira o "puxar para recarregar" e o
+ * balanço elástico no fim da rolagem, que no meio da luta sacudiam a tela. `text-size-adjust` impede o
+ * Chrome do Android de inflar a Jersey 15 por conta própria e quebrar o alinhamento dos pixels dela.
+ * As telas do jogo apertam mais a regra em `.tela-jogo`.
+ */
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  overscroll-behavior: none;
+}
+
+/*
+ * Vila e arena ocupam a tela inteira e não rolam: ali o dedo não arrasta nada, só joga. Sem isto, o
+ * polegar no direcional levava junto a página e o toque morria no meio do passo (`pointercancel`).
+ */
+.tela-jogo {
+  touch-action: none;
+  overscroll-behavior: none;
+}
+
 body {
   @apply bg-void text-slate-200 font-sans antialiased;
+  touch-action: pan-x pan-y;
+  overscroll-behavior: none;
+  -webkit-tap-highlight-color: transparent;
   background-image:
     radial-gradient(circle at 15% 0%, rgba(34, 211, 238, 0.08), transparent 40%),
     radial-gradient(circle at 85% 100%, rgba(168, 85, 247, 0.08), transparent 45%),
@@ -121,12 +149,26 @@ summary {
   .hud-frame {
     @apply text-parchment;
     border-style: solid;
-    border-width: 24px;
-    border-image: url('./assets/ui/gpt_panel.png') 16 fill / 32px / 0 round;
+    border-width: var(--moldura, 24px);
+    border-image: url('./assets/ui/gpt_panel.png') 16 fill / var(--moldura-arte, 32px) / 0 round;
     border-radius: 0 !important;
     image-rendering: pixelated;
     background: none;
     filter: drop-shadow(0 6px 14px rgba(0, 0, 0, 0.6));
+  }
+  /*
+   * Celular (T146): a moldura passa a ser desenhada em 1 px de tela por pixel, não em 2.
+   *
+   * Em 24 px de borda a janela comia 48 px de largura, e numa tela de 375 px sobravam 77 px de miolo para o
+   * painel do herói: "Isabelle" virava "Isa…" e a classe "Arq…". Medido no navegador, não chutado. Em 12 px a
+   * arte continua nítida — o pixel do desenho cai num pixel de CSS, que num celular ainda são dois pontos de
+   * tela — e o painel ganha 24 px de texto de volta. A segunda regra é para o celular deitado, onde o que
+   * falta é altura: 375 px de tela não aguentam três janelas de 48 px de madeira empilhadas.
+   */
+  @media (max-width: 639px), (max-height: 459px) {
+    .hud-frame { --moldura: 12px; --moldura-arte: 16px; }
+    /* Barras do herói sem a linha escrita embaixo: ver o comentário no `Bar` de `pages/Arena.tsx`. */
+    .barra-rotulo { display: none; }
   }
   /*
    * A Árvore de Skills é a mesma tela em dois lugares: na rota do app, onde o tema é o neon escuro, e dentro da

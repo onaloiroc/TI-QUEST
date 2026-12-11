@@ -5,10 +5,13 @@ import App from './App';
 import { SERVER_MODE } from './server/config';
 import { ServerGate } from './components/ServerGate';
 import { instalaCursorClique } from './game/cursorClique';
+import { instalaSemZoom } from './game/semZoom';
 import './index.css';
 
 // Luva fechada enquanto o botao esta apertado (T145): cursor nao aceita animacao, so troca de imagem.
 instalaCursorClique();
+// Sem zoom de pinca no Safari do iPhone (T146), que ignora a marca de viewport.
+instalaSemZoom();
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
