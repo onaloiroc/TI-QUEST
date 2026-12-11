@@ -157,20 +157,6 @@ summary {
     filter: drop-shadow(0 6px 14px rgba(0, 0, 0, 0.6));
   }
   /*
-   * Celular (T146): a moldura passa a ser desenhada em 1 px de tela por pixel, não em 2.
-   *
-   * Em 24 px de borda a janela comia 48 px de largura, e numa tela de 375 px sobravam 77 px de miolo para o
-   * painel do herói: "Isabelle" virava "Isa…" e a classe "Arq…". Medido no navegador, não chutado. Em 12 px a
-   * arte continua nítida — o pixel do desenho cai num pixel de CSS, que num celular ainda são dois pontos de
-   * tela — e o painel ganha 24 px de texto de volta. A segunda regra é para o celular deitado, onde o que
-   * falta é altura: 375 px de tela não aguentam três janelas de 48 px de madeira empilhadas.
-   */
-  @media (max-width: 639px), (max-height: 459px) {
-    .hud-frame { --moldura: 12px; --moldura-arte: 16px; }
-    /* Barras do herói sem a linha escrita embaixo: ver o comentário no `Bar` de `pages/Arena.tsx`. */
-    .barra-rotulo { display: none; }
-  }
-  /*
    * A Árvore de Skills é a mesma tela em dois lugares: na rota do app, onde o tema é o neon escuro, e dentro da
    * janela do mundo, onde tudo é madeira, pergaminho e dourado. Em cima do cenário da sala de estudos, os
    * cartões azuis opacos tapavam o cômodo inteiro e destoavam do resto. Em vez de duplicar o componente,
@@ -217,7 +203,7 @@ summary {
   .px-plate {
     @apply text-parchment;
     border-style: solid;
-    border-width: 12px;
+    border-width: var(--chapa, 12px);
     border-radius: 0 !important;
     image-rendering: pixelated;
     background: none;
@@ -225,15 +211,15 @@ summary {
   }
   /* Herói: couro e latão, o material do próprio equipamento. */
   .px-plate--heroi {
-    border-image: url('./assets/ui/plate_heroi.png') 12 fill / 12px / 0 round;
+    border-image: url('./assets/ui/plate_heroi.png') 12 fill / var(--chapa, 12px) / 0 round;
   }
   /* Chefe: ferro batido e sangue seco. Vermelho é do inimigo e de mais nada no HUD. */
   .px-plate--chefe {
-    border-image: url('./assets/ui/plate_chefe.png') 12 fill / 12px / 0 round;
+    border-image: url('./assets/ui/plate_chefe.png') 12 fill / var(--chapa, 12px) / 0 round;
   }
   /* Caça: madeira clara e folhagem, o campo lá fora — é placar, não ameaça. */
   .px-plate--caca {
-    border-image: url('./assets/ui/plate_caca.png') 12 fill / 12px / 0 round;
+    border-image: url('./assets/ui/plate_caca.png') 12 fill / var(--chapa, 12px) / 0 round;
   }
 
   /* Barra de título: viga escura com friso dourado e cravos */
@@ -290,4 +276,40 @@ summary {
 }
 @media (prefers-reduced-motion: reduce) {
   [class*='animate-[battle-float'] { animation: none !important; }
+}
+
+/*
+ * ── Celular: o que encolhe e o que some (T146, T147) ──────────────────────────
+ *
+ * **Fora de `@layer components` de propósito.** Dentro dele a utility do Tailwind ganha de uma classe nossa:
+ * `.so-tela-larga { display: none }` perdia para o `flex` da linha do ouro e `.barra-fila` perdia para o `mt-1`,
+ * e a regra não fazia nada. Aqui, depois de todas as camadas, ela vale.
+ *
+ * Os dois limites: 640 px de largura é o `sm` do Tailwind, o mesmo que o resto do código já usa para separar
+ * celular de tela grande; 460 px de altura pega o celular deitado, onde a largura sobra e o que falta é altura.
+ */
+@media (max-width: 639px), (max-height: 459px) {
+  /*
+   * Moldura desenhada em 1 px de tela por pixel, não em 2.
+   *
+   * Em 24 px de borda a janela comia 48 px de largura, e numa tela de 375 px sobravam 77 px de miolo para o
+   * painel do herói: "Isabelle" virava "Isa…" e a classe "Arq…". Medido no navegador, não chutado. Em 12 px a
+   * arte continua nítida — cada pixel do desenho cai num pixel de CSS, que num celular ainda são dois pontos
+   * de tela — e o painel ganha 24 px de texto de volta.
+   */
+  .hud-frame { --moldura: 12px; --moldura-arte: 16px; }
+  /* Mesma conta nas chapas da arena: 12 px de ferragem dos quatro lados eram 24 px de tela em cada eixo. */
+  .px-plate { --chapa: 8px; }
+  /* Barras do herói sem a linha escrita embaixo: ver o comentário no `Bar` de `pages/Arena.tsx`. */
+  .barra-rotulo { display: none !important; }
+  /*
+   * O que o painel do herói e o placar da caça perdem no celular.
+   *
+   * O usuário jogou no telefone e disse que as duas chapas cobriam a tela. Medido: 152 px de altura o painel do
+   * herói e 106 o placar, de 812 — um terço da tela só de moldura e texto. Sai o que já aparece em outro lugar:
+   * o nome da arma (o ícone dela está ali do lado), o ouro da luta e a conta de abates (os dois no resumo do fim
+   * da caçada). Fica o que se olha no meio do golpe: nome, nível e as três barras.
+   */
+  .so-tela-larga { display: none !important; }
+  .barra-fila { margin-top: 0.125rem !important; }
 }
