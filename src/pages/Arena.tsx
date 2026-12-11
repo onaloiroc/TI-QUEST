@@ -5,6 +5,7 @@ import { addGhosts, applyRaidHp, raidKillReward, applyRemoteAttack, applyRemoteM
 import { sound } from '../game/audio';
 import { IS_TOUCH } from '../game/pointerMode';
 import { knob, prendeDedo, STICK, stickVector } from '../game/stick';
+import { acionar } from '../components/acionar';
 import { CREATURE_VOICE, creatureOfEnemy } from '../game/lpcMonsters';
 import SoundToggle from '../components/SoundToggle';
 import { gearExtra } from '../domain/gear';
@@ -989,7 +990,7 @@ export default function ArenaScreen({ quest, tickets = [], field = false, raid =
               </div>
               <span className="shrink-0 font-tome text-xs text-[#ff9ecf]">+{hud.hunt.attr} atributo · restam {hud.hunt.attrCapLeft}</span>
             </div>
-            <p className="mt-0.5 text-xs text-parchment/65">Abates: {hud.hunt.kills} comuns · {hud.hunt.elites} elites · {hud.hunt.tickets} chamados</p>
+            <p className="so-tela-larga mt-0.5 text-xs text-parchment/65">Abates: {hud.hunt.kills} comuns · {hud.hunt.elites} elites · {hud.hunt.tickets} chamados</p>
           </div>
         </div>
       )}
@@ -1015,23 +1016,23 @@ export default function ArenaScreen({ quest, tickets = [], field = false, raid =
       )}
 
       {/*
-        Herói. Em tela estreita ele desce para debaixo da chapa de cima, que é mais alta na caça (placar com
-        duas barras: 106 px medidos em 375×812) do que na Torre (chapa do chefe, 70 px). Com os 78 px fixos de
-        antes o painel do herói subia por cima do placar e comia a linha de abates.
+        Herói. Em tela estreita ele desce para debaixo da chapa de cima. Depois do enxugamento do T147 as duas
+        chapas de cima medem 80 px e terminam em 88 (medido em 375×812, na caça e contra o chefe), então 94
+        serve para as duas e sobram 6 px de folga.
       */}
-      <div className={`pointer-events-none absolute left-2 w-[min(46vw,260px)] sm:left-4 sm:top-4 ${hunting ? 'top-[120px]' : 'top-[78px]'}`}>
-        <div className="px-plate px-plate--heroi px-2.5 py-2">
+      <div className="pointer-events-none absolute left-2 top-[94px] w-[min(44vw,200px)] sm:left-4 sm:top-4 sm:w-[min(46vw,260px)]">
+        <div className="px-plate px-plate--heroi px-2.5 py-1 sm:py-2">
           <div className="flex items-center gap-2">
             <WeaponIcon weapon={weaponId} rarity={weapon.rarity} size={28} />
             <div className="min-w-0">
               <p className="truncate font-tome text-xs font-bold">{character.employeeDisplayName} · Nv {level}</p>
-              <p className="truncate text-xs" style={{ color: RARITY_COLOR[weapon.rarity] }} title={`${cls.name} · ${weapon.name} (${RARITY_LABEL[weapon.rarity]})`}>{weapon.name}</p>
+              <p className="so-tela-larga truncate text-xs" style={{ color: RARITY_COLOR[weapon.rarity] }} title={`${cls.name} · ${weapon.name} (${RARITY_LABEL[weapon.rarity]})`}>{weapon.name}</p>
             </div>
           </div>
           <Bar label="Vida" icon="vida" fill="hp" value={hud?.hp ?? 0} max={hud?.maxHp ?? 1} extra={hud?.shield ?? 0} low={hpPct < 0.3} />
           <Bar label="Mana" icon="mana" fill="mana" value={hud?.mana ?? 0} max={hud?.maxMana ?? 1} />
           <Bar label="Vigor" icon="esquiva" fill="stamina" value={hud?.stamina ?? 0} max={hud?.maxStamina ?? 1} low={(hud?.stamina ?? 0) < RULES.rollStamina} flash={!!hud && hud.t - hud.tiredAt < 0.6} hint="esquiva" />
-          <p className="mt-1 flex items-center gap-1 text-xs text-[#ffd36b]"><PxIcon name="moeda" className="h-4 w-4" /> {practice ? 'treino (sem saque)' : `+${hud?.gold ?? 0} nesta luta`}</p>
+          <p className="so-tela-larga mt-1 flex items-center gap-1 text-xs text-[#ffd36b]"><PxIcon name="moeda" className="h-4 w-4" /> {practice ? 'treino (sem saque)' : `+${hud?.gold ?? 0} nesta luta`}</p>
         </div>
       </div>
 
@@ -1041,7 +1042,7 @@ export default function ArenaScreen({ quest, tickets = [], field = false, raid =
         {ITEM_LIST.map((it) => (
           <button
             key={it.id}
-            onClick={() => drinkBtn(it.id)}
+            {...acionar(() => drinkBtn(it.id))}
             disabled={!hud || hud.items[it.id] <= 0}
             className={`px-slot relative flex items-center justify-center disabled:opacity-40 ${COLUNA_SLOT}`}
             title={`${it.name}: ${it.effect} (tecla ${it.key})`}
@@ -1052,7 +1053,7 @@ export default function ArenaScreen({ quest, tickets = [], field = false, raid =
             {!TOUCH && <span className="absolute left-1 top-0 font-tome text-xs text-parchment/50">{it.key}</span>}
           </button>
         ))}
-        <button onClick={() => setPaused(true)} className={`px-slot mt-1 grid place-items-center ${COLUNA_SLOT}`} aria-label="Pausar">
+        <button {...acionar(() => setPaused(true))} className={`px-slot mt-1 grid place-items-center ${COLUNA_SLOT}`} aria-label="Pausar">
           <PxIcon name="pausa" className="h-6 w-6" />
         </button>
         <SoundToggle className={`mt-1 ${TOUCH ? '!h-11 !w-11' : '!h-11 !w-11 sm:!h-12 sm:!w-12'}`} />
@@ -1069,15 +1070,22 @@ export default function ArenaScreen({ quest, tickets = [], field = false, raid =
         </div>
       )}
 
-      {/* Barra de poderes + ataque */}
-      <div className="absolute inset-x-0 bottom-0 flex items-end justify-between gap-2 p-2 sm:justify-center sm:p-4" style={{ paddingBottom: 'max(10px, env(safe-area-inset-bottom))' }}>
+      {/*
+        Barra de poderes + ataque.
+
+        `pointer-events-none` na faixa, `auto` só nos botões (T147): a faixa é da largura inteira da tela e,
+        com ela pegando toque, os 98 px de baixo viravam uma parede invisível — o polegar no canto inferior
+        esquerdo encostava nela em vez do canvas e o direcional não nascia. Era o "andar bugado no canto".
+      */}
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-end justify-between gap-2 p-2 sm:justify-center sm:p-4 [&>*]:pointer-events-auto" style={{ paddingBottom: 'max(10px, env(safe-area-inset-bottom))' }}>
         {!TOUCH && <p className="pointer-events-none absolute bottom-[86px] left-4 hidden text-xs text-parchment/60 [text-shadow:0_1px_2px_#000] lg:block">WASD anda · mouse mira · segure o clique (ou J) para o combo · Espaço, Shift ou botão direito esquiva · 1–4 poderes · Q/E/R poções · Esc pausa</p>}
         {/*
-          No toque os quatro poderes ficam numa linha só. O `maxWidth: 200` de antes quebrava a fila em duas
-          mesmo com 812 px de tela deitado, e em pé jogava o quarto poder para baixo do botão de esquiva — os
-          dois medidos no navegador. Em 375 px a conta fecha: 4×44 + 3×6 + 8 + 56 + 8 + 80 = 346 de 359 úteis.
+          Em pé os quatro poderes viram um quadrado de 2 por 2 ao lado da esquiva e do ataque, e não uma fila:
+          a fila de 4 chegava a 194 px e empurrava o primeiro poder para x=21, bem onde o polegar esquerdo
+          descansa. No quadrado ela ocupa 94 px e o canto inferior esquerdo fica livre até x=113. Deitado sobra
+          largura, então volta a ser fila.
         */}
-        <div className={`flex gap-1.5 ${TOUCH ? 'ml-auto justify-end' : ''}`}>
+        <div className={`gap-1.5 ${TOUCH ? 'ml-auto grid grid-cols-2 sm:flex' : 'flex'}`}>
           {powers.map((p, i) => (
             <SkillButton key={p.id} power={p} index={i} level={level} practice={practice} hud={hud} state={s} onCast={() => castPower(p.id)} />
           ))}
@@ -1247,7 +1255,7 @@ function Bar({ label, icon, fill, value, max, extra = 0, low = false, flash = fa
   const k = Math.max(0, Math.min(1, value / max));
   const ghost = useGhost(k);
   return (
-    <div className="mt-1">
+    <div className="barra-fila mt-1">
       <div className="flex items-center gap-1">
         <PxIcon name={icon} className="h-4 w-4" />
         <div

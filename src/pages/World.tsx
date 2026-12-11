@@ -42,6 +42,7 @@ import GearSection from './GearPanel';
 import InventoryPanel from './InventoryPanel';
 import SoundToggle from '../components/SoundToggle';
 import TouchPad, { IS_TOUCH } from '../components/TouchPad';
+import { acionar } from '../components/acionar';
 import { sound } from '../game/audio';
 import { CLASS_WEAPONS, RARITY_COLOR, RARITY_LABEL, WEAPON_TYPES, canUpgrade, equippedWeapon, pendingWeaponRewards, weaponStats } from '../domain/weapons';
 import { PlayerQuestActions, lastGmNote } from '../components/quests';
@@ -1105,7 +1106,7 @@ function PowerBar({ classId, level }: { classId: Parameters<typeof powersOf>[0];
           return (
             <button
               key={p.id}
-              onClick={() => cast(p)}
+              {...acionar(() => cast(p))}
               disabled={!open}
               title={open ? `${p.name} — ${p.effect}` : `${p.name}: libera no nível ${p.unlockLevel}`}
               aria-label={open ? `Lançar ${p.name} (tecla ${i + 1})` : `${p.name} bloqueado até o nível ${p.unlockLevel}`}
