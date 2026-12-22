@@ -54,6 +54,8 @@ export const RULES = {
   timeLimit: 300,
   /** Invulnerabilidade depois de levar um golpe (s). */
   hurtInvuln: 0.45,
+  /** A mesma folga no duelo (s). */
+  duelInvuln: 0.1,
   hurtKnock: 5,
   /** Esquiva: duração, velocidade, janela de invulnerabilidade e recarga (s). */
   rollTime: 0.3,
@@ -228,6 +230,8 @@ export type EnemyState = {
   questId?: string;
   /** Raid: quem não é o dono só repete o que o dono manda (posição e golpes); a vida vem do servidor. */
   remote?: boolean;
+  /** Duelo (T150): este alvo é o outro lutador. Sem fraqueza de elemento; quem apanha de verdade é o herói dele. */
+  rival?: boolean;
   /** Raid: a vida de verdade é a do servidor. Aqui o monstro nunca cai sozinho; só cai quando o servidor avisa. */
   shared?: boolean;
   /** Campo dos Chamados: XP que o chamado vale ao ser derrotado e etiqueta sobre o monstro. */
@@ -493,8 +497,8 @@ export function pushOutScenery(s: ArenaState, p: { x: number; y: number }, raio:
 }
 
 export type ArenaState = {
-  /** 'boss' = monstro de um chamado na Torre; 'hunt' = mapa de caça. */
-  mode: 'boss' | 'hunt';
+  /** 'boss' = monstro de um chamado na Torre; 'hunt' = mapa de caça; 'duel' = um lado do duelo (domain/duel.ts). */
+  mode: 'boss' | 'hunt' | 'duel';
   /** Chão e enfeites: a arena cercada do chefe, o campo aberto da caça ou o salão da raid (T129). */
   scene: ArenaScene;
   /** Enfeites espalhados pelo chão. Os que têm raio barram o herói e os monstros (T130). */
@@ -755,7 +759,7 @@ function damageEnemy(s: ArenaState, e: EnemyState, base: number, element: Elemen
   if (e.hp <= 0) return 0;
   const h = s.hero;
   let amount = base * (opts.scale === false ? 1 : buffSum(h, 'damage', s.t));
-  const weak = !!element && element === e.archetype.weakness;
+  const weak = !e.rival && !!element && element === e.archetype.weakness;
   if (weak) amount *= RULES.weaknessMult;
   if (e.markUntil > s.t) amount *= RULES.markMult;
   const crit = opts.crit ?? rand(s) < RULES.critChance + h.critBonus + buffMax(h, 'crit', s.t);
@@ -771,7 +775,7 @@ function damageEnemy(s: ArenaState, e: EnemyState, base: number, element: Elemen
 }
 
 /** Está na janela de invulnerabilidade da esquiva? */
-function rollInvuln(s: ArenaState): boolean {
+export function rollInvuln(s: ArenaState): boolean {
   const r = s.hero.roll;
   if (!r) return false;
   const t = s.t - r.start;
@@ -795,7 +799,7 @@ function perfectDodge(s: ArenaState) {
  * Dano no herói. Ignorado durante a esquiva (vira esquiva perfeita) e logo depois de apanhar (i-frames).
  * `from` empurra o herói para longe da origem do golpe.
  */
-function damageHero(s: ArenaState, amount: number, from?: Vec & { kind?: EnemyState['kind'] }, attacker?: EnemyState): boolean {
+export function damageHero(s: ArenaState, amount: number, from?: Vec & { kind?: EnemyState['kind'] }, attacker?: EnemyState): boolean {
   const h = s.hero;
   if (s.phase !== 'fight') return false;
   if (rollInvuln(s)) {
@@ -821,8 +825,9 @@ function damageHero(s: ArenaState, amount: number, from?: Vec & { kind?: EnemySt
     const d = from ? norm({ x: h.x - from.x, y: h.y - from.y }) : { x: 0, y: 0 };
     const k = d.x === 0 && d.y === 0 ? { x: -Math.cos(Math.atan2(h.aim.y, h.aim.x)), y: -Math.sin(Math.atan2(h.aim.y, h.aim.x)) } : d;
     h.anim = { name: 'hurt', start: s.t, dur: 0.22 + 0.22 * power, power, kx: k.x, ky: k.y };
-    h.invulnUntil = s.t + RULES.hurtInvuln;
-    if (from) {
+    // No duelo a folga é curta (senão arma rápida perde metade dos golpes) e o empurrão vem do golpe do rival.
+    h.invulnUntil = s.t + (s.mode === 'duel' ? RULES.duelInvuln : RULES.hurtInvuln);
+    if (from && s.mode !== 'duel') {
       h.kb = { x: k.x * RULES.hurtKnock, y: k.y * RULES.hurtKnock };
     }
     if (dealt >= h.maxHp * 0.15) s.events.push({ t: 'hitstop', secs: 0.08, scale: 0.05 });
@@ -1953,7 +1958,7 @@ export function step(s: ArenaState, input: ArenaInput, dt: number): ArenaEvent[]
     for (const e of [...s.enemies]) {
       if (e.hp <= 0 || dist(z, e) > z.r + e.r) continue;
       if (z.dps > 0) {
-        const amount = z.dps * dt * (e.markUntil > s.t ? RULES.markMult : 1) * (e.archetype.weakness === CLASSES[h.classId].element ? RULES.weaknessMult : 1);
+        const amount = z.dps * dt * (e.markUntil > s.t ? RULES.markMult : 1) * (!e.rival && e.archetype.weakness === CLASSES[h.classId].element ? RULES.weaknessMult : 1);
         e.hp -= amount;
         if (e.shared) e.hp = Math.max(1, e.hp);
         e.dotAcc += amount;
@@ -2038,6 +2043,9 @@ export function step(s: ArenaState, input: ArenaInput, dt: number): ArenaEvent[]
     e.x = clamp(e.x, e.r, s.w - e.r);
     e.y = clamp(e.y, e.r, s.h - e.r);
   }
+
+  // Duelo: quem decide a rodada é domain/duel.ts, que junta os dois lados.
+  if (s.mode === 'duel') return s.events;
 
   // Caça: só reaparecimento e derrota (não há vitória; a pessoa volta quando quiser)
   if (s.mode === 'hunt') {

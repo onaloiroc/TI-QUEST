@@ -35,6 +35,9 @@ import { allExams, useGame, walletOf } from '../store/gameStore';
 import { insigniaBonus } from '../domain/quiz';
 import { onRaidEvent, raidActions, useLive, type RaidInfo } from '../server/live';
 import { saveInterrupted } from '../server/interrupted';
+import { createDuel, DUEL, foeLabel, isHouse, stepDuel, TIER_INFO, type DuelState, type DuelTier } from '../domain/duel';
+import { duelBattleId, medalKey, newMedals, rankedLeft } from '../domain/duelBoard';
+import { DuelMedal } from './DuelPanel';
 
 export type ArenaResult = 'WON' | 'LOST' | 'FLED';
 
@@ -103,7 +106,7 @@ function safeFx(o: Record<string, unknown>): ArenaEvent | null {
   return o as unknown as ArenaEvent;
 }
 
-export default function ArenaScreen({ quest, tickets = [], field = false, raid = null, depth = 1, character, level, practice, onExit }: {
+export default function ArenaScreen({ quest, tickets = [], field = false, raid = null, depth = 1, duel = null, character, level: heroLevel, practice: training, onExit }: {
   /** Monstro de um chamado (Torre) ou null para o mapa de caça. */
   quest: Quest | null;
   /** Caça: chamados abertos da pessoa, que viram elites no mapa. */
@@ -114,8 +117,13 @@ export default function ArenaScreen({ quest, tickets = [], field = false, raid =
   raid?: RaidInfo | null;
   /** Nível da Masmorra escolhido na entrada (só nos Campos de Caça; 1 = normal). */
   depth?: number;
+  /** Duelo 1x1 (T150): contra quem e com que sombra. Os dois entram nivelados. */
+  duel?: { foe: Character; tier: DuelTier } | null;
   character: Character; level: number; practice: boolean; onExit: (result: ArenaResult) => void;
 }) {
+  // No duelo todos lutam no mesmo nível e com os poderes abertos.
+  const level = duel ? DUEL.level : heroLevel;
+  const practice = duel ? true : training;
   const dungeonTable = useGame((s) => s.dungeonTable);
   const dungeon = useMemo(() => ({ depth, ...dungeonLevel(dungeonTable, depth) }), [dungeonTable, depth]);
   const wallets = useGame((s) => s.wallets);
@@ -124,7 +132,7 @@ export default function ArenaScreen({ quest, tickets = [], field = false, raid =
   const recordBattle = useGame((s) => s.recordBattle);
   const claimDailyReward = useGame((s) => s.claimDailyReward);
 
-  const hunting = quest === null;
+  const hunting = quest === null && !duel;
   const ledger = useGame((s) => s.ledger);
   const battles = useGame((s) => s.battles);
   const claimTicketXp = useGame((s) => s.claimTicketXp);
@@ -158,13 +166,25 @@ export default function ArenaScreen({ quest, tickets = [], field = false, raid =
     () => Object.fromEntries(Object.keys(armory?.refine ?? {}).map((w) => [w, refineWeaponPct(refineTable, refineLevel(armory?.refine, w))])) as Partial<Record<WeaponId, number>>,
     [armory?.refine, refineTable],
   );
-  const weapon = weaponStats(character.classId, weaponId, armory?.rarity[weaponId] ?? 'comum', weaponRefine[weaponId] ?? 0);
+  const weapon = weaponStats(character.classId, weaponId, duel ? 'comum' : armory?.rarity[weaponId] ?? 'comum', duel ? 0 : weaponRefine[weaponId] ?? 0);
   const equippedGearLook = useGame((s) => s.gear?.[character.id]?.equipped);
   // Os equipamentos vestidos aparecem no herói (camadas LPC por cima da roupa).
   const appearance = useMemo(() => ({ ...(character.appearance ?? CLASS_LOOK[character.classId]), gear: equippedGearLook ?? {} }), [character.appearance, character.classId, equippedGearLook]);
   const powers = useMemo(() => powersOf(character.classId), [character.classId]);
 
   const [round, setRound] = useState(0);
+  // Duelo (T150): o estado dos dois lados, o placar da melhor de 3 e a contagem antes da rodada.
+  const duelRef = useRef<DuelState | null>(null);
+  const [score, setScore] = useState({ me: 0, foe: 0 });
+  const scoreRef = useRef(score);
+  scoreRef.current = score;
+  /** A luta só anda depois deste instante (ms); 0 = já começou. */
+  const introUntil = useRef(0);
+  const duelSecs = useRef(0);
+  /** Este duelo entra no placar? Decidido no começo, para o limite do dia não mudar no meio. */
+  const duelRanked = useRef(false);
+  const nextRound = useRef<number | null>(null);
+  useEffect(() => () => { if (nextRound.current !== null) window.clearTimeout(nextRound.current); }, []);
   const [golpe, setGolpe] = useState(false);
   const stateRef = useRef<ArenaState | null>(null);
   const [hud, setHud] = useState<Hud | null>(null);
@@ -181,7 +201,7 @@ export default function ArenaScreen({ quest, tickets = [], field = false, raid =
     sound.ambient('arena');
     return () => sound.ambient('vila');
   }, []);
-  const [result, setResult] = useState<{ res: ArenaResult; loot: Loot; daily: 'first' | 'repeat' | 'none'; xp?: number; lost?: boolean; hunt?: { earned: number; attr?: number; kills: number; elites: number; tickets: number; total?: number }; raid?: { kills: number; damage: number; share: number } } | null>(null);
+  const [result, setResult] = useState<{ res: ArenaResult; loot: Loot; daily: 'first' | 'repeat' | 'none'; xp?: number; lost?: boolean; duel?: { me: number; foe: number; medals: DuelTier[]; ranked: boolean }; hunt?: { earned: number; attr?: number; kills: number; elites: number; tickets: number; total?: number }; raid?: { kills: number; damage: number; share: number } } | null>(null);
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const fxRef = useRef<HTMLCanvasElement>(null);
@@ -223,6 +243,23 @@ export default function ArenaScreen({ quest, tickets = [], field = false, raid =
     (s: ArenaState, res: ArenaResult) => {
       if (ended.current) return;
       ended.current = true;
+      if (duel) {
+        // Duelo: sem saque e sem XP. Fica o placar e, na vitória, a medalha da classe vencida.
+        const ranked = duelRanked.current;
+        const day = today();
+        if (nextRound.current !== null) window.clearTimeout(nextRound.current);
+        // Luta interrompida por atualização do servidor não gasta o duelo do dia.
+        if (!interrupted.current) recordBattle({ characterId: character.id, questId: duelBattleId(duel.foe.id, duel.tier), result: res, turns: Math.round(duelSecs.current + s.t), practice: !ranked });
+        const medals = ranked && res === 'WON' ? newMedals(useGame.getState().rewardDays, character.id, duel.foe.classId, duel.tier) : [];
+        for (const t of medals) claimDailyReward(character.id, medalKey(duel.foe.classId, t), day);
+        if (res === 'FLED') { onExit('FLED'); return; }
+        const sc = scoreRef.current;
+        window.setTimeout(() => {
+          sound.play(res === 'WON' ? 'victory' : 'defeat', { vol: 0.8 });
+          setResult({ res, loot: { gold: 0, items: {} }, daily: 'none', duel: { ...sc, medals, ranked } });
+        }, 1100);
+        return;
+      }
       let loot: Loot = { gold: s.loot.gold, items: { ...s.loot.items } };
       let daily: 'first' | 'repeat' | 'none' = 'none';
       if (s.hunt) {
@@ -277,8 +314,26 @@ export default function ArenaScreen({ quest, tickets = [], field = false, raid =
       if (res === 'FLED') onExit('FLED');
       else window.setTimeout(() => setResult({ res, loot, daily, xp }), 900);
     },
-    [practice, claimDailyReward, character.id, quest, settleLoot, recordBattle, onExit, addHuntPoints, ticket, claimTicketXp, monster?.difficulty, raid],
+    [practice, claimDailyReward, character.id, quest, settleLoot, recordBattle, onExit, addHuntPoints, ticket, claimTicketXp, monster?.difficulty, raid, duel],
   );
+
+  /** Fim de uma rodada do duelo: soma o placar e abre a próxima, ou encerra a luta. */
+  const endRound = (s: ArenaState) => {
+    const winner = duelRef.current?.over?.winner;
+    if (!winner || ended.current) return;
+    const next = { me: scoreRef.current.me + (winner === 'a' ? 1 : 0), foe: scoreRef.current.foe + (winner === 'b' ? 1 : 0) };
+    scoreRef.current = next;
+    setScore(next);
+    setHud(hudOf(s));
+    if (next.me >= DUEL.winsNeeded || next.foe >= DUEL.winsNeeded) {
+      finish(s, next.me > next.foe ? 'WON' : 'LOST');
+      return;
+    }
+    duelSecs.current += s.t;
+    sound.play('bell', { vol: 0.7 });
+    setBanner(winner === 'draw' ? { text: 'Empate! A rodada não conta', color: '#cfd8e3' } : winner === 'a' ? { text: 'A rodada é sua', color: '#8affc1' } : { text: 'A sombra levou esta', color: '#ff9f6b' });
+    nextRound.current = window.setTimeout(() => { nextRound.current = null; setBanner(null); setRound((r) => r + 1); }, 2200);
+  };
 
   // Atualização chegando: 2 s antes do fim da contagem, encerra a luta contabilizando tudo (fica no servidor).
   useEffect(() => {
@@ -327,7 +382,18 @@ export default function ArenaScreen({ quest, tickets = [], field = false, raid =
     const common = { character, level, items: practice ? { pocao_vida: 5, pocao_mana: 5, elixir: 1 } : wallet.items, seed: (Date.now() ^ (round * 7919)) >>> 0, practice, weaponRarity: armory?.rarity, weaponRefine, allocated: progress?.allocated, attrV2: !!progress?.attrV2 || !progress, skillLevels: progress?.skillLevels, extra };
     const day = today();
     const huntToday = progress?.huntDay.date === day ? progress.huntDay.points : 0;
-    const s = monster
+    const day0 = today();
+    if (duel) {
+      if (scoreRef.current.me + scoreRef.current.foe === 0) {
+        duelSecs.current = 0;
+        duelRanked.current = rankedLeft(useGame.getState().battles, character.id, day0) > 0;
+      }
+      duelRef.current = createDuel({ me: character, foe: duel.foe, tier: duel.tier, seed: common.seed });
+      introUntil.current = performance.now() + DUEL.intro * 1000;
+    }
+    const s = duel
+      ? duelRef.current!.a
+      : monster
       ? createArena({ ...common, monster })
       : createHunt({
           ...common,
@@ -444,6 +510,7 @@ export default function ArenaScreen({ quest, tickets = [], field = false, raid =
     setHud(hudOf(s));
     const renderer = new ArenaRenderer(canvas, appearance);
     rendererRef.current = renderer;
+    if (duel) renderer.setRival(lookOf(duel.foe));
     const fx = new BattleVfx(fxCanvas, (p) => {
       trauma.current = Math.min(1, trauma.current + p / 16);
     });
@@ -460,6 +527,7 @@ export default function ArenaScreen({ quest, tickets = [], field = false, raid =
     let hudT = 0;
     // Posições antes do último passo: o desenho fica entre elas e as atuais (movimento liso em telas de 120/144 Hz)
     let prev: Snapshot | null = null;
+    let prevFoe: Snapshot | null = null;
     // Quanto da tela os painéis cobrem em cima e embaixo (a câmera desce/sobe além da borda para o herói aparecer).
     // Medido de tempos em tempos: os painéis mudam de tamanho com a tela e com o placar.
     let insetT = -1e9;
@@ -477,14 +545,25 @@ export default function ArenaScreen({ quest, tickets = [], field = false, raid =
       const frame = Math.min(0.1, (now - last) / 1000);
       last = now;
       if (now - insetT > 500) { insetT = now; measureHud(); }
-      if (!pausedRef.current && s.phase === 'fight') {
+      // Contagem do duelo: os dois parados em posição de luta. A pausa segura a contagem também.
+      const waiting = !!duel && introUntil.current > 0;
+      if (waiting) {
+        if (pausedRef.current) introUntil.current += frame * 1000;
+        else if (now >= introUntil.current) { introUntil.current = 0; sound.play('bell', { vol: 0.6, rate: 1.4 }); }
+        pending.current = { cast: null, item: null, dodge: false };
+      }
+      if (!waiting && !pausedRef.current && s.phase === 'fight') {
         const ts = now < timeScale.current.until ? timeScale.current.scale : 1;
         acc += frame * ts;
         while (acc >= DT) {
           acc -= DT;
           const inp = buildInput(renderer);
           prev = snapshot(s);
-          const events = step(s, inp, DT);
+          const du = duelRef.current;
+          if (duel && du) prevFoe = snapshot(du.b);
+          const out = duel && du ? stepDuel(du, inp, DT) : null;
+          const events = out ? out.mine : step(s, inp, DT);
+          if (out && du && out.foe.length) showFoe(out.foe, du.b, renderer, fx);
           pending.current = { cast: null, item: null, dodge: false };
           if (events.length) handleEvents(events, s, renderer, fx);
           if (s.phase !== 'fight') break;
@@ -527,7 +606,12 @@ export default function ArenaScreen({ quest, tickets = [], field = false, raid =
           setHud(hudOf(s));
         }
       }
-      withLerp(s, pausedRef.current || s.phase !== 'fight' ? null : prev, acc / DT, () => renderer.render(s, now));
+      const still = pausedRef.current || s.phase !== 'fight';
+      const foeSide = duel ? duelRef.current?.b ?? null : null;
+      withLerp(s, still ? null : prev, acc / DT, () => {
+        if (foeSide) withLerp(foeSide, still ? null : prevFoe, acc / DT, () => renderer.render(s, now, foeSide));
+        else renderer.render(s, now);
+      });
       // Tremor: deslocamento = trauma² × ruído suave; só no desenho.
       trauma.current = Math.max(0, trauma.current - frame * 1.6);
       const t2 = trauma.current * trauma.current;
@@ -550,7 +634,7 @@ export default function ArenaScreen({ quest, tickets = [], field = false, raid =
   // sem reiniciar a luta.
   useEffect(() => {
     const s = stateRef.current;
-    if (!s) return;
+    if (!s || s.mode === 'duel') return;                                // duelo é nivelado: equipamento não conta
     applyExtra(s, extra);
     setHud(hudOf(s));
   }, [extra]);
@@ -621,6 +705,7 @@ export default function ArenaScreen({ quest, tickets = [], field = false, raid =
           // Voz do monstro atingido (no máximo a cada 0,7 s por monstro)
           const foe = nearestEnemy(s, { x: e.x, y: e.y }, 2);
           if (!foe) break;
+          if (foe.rival) { if (e.amount > 0) sound.play('hurt', { vol: 0.4, rate: 1.25 }); break; }
           const last = lastVoice.current.get(foe.id) ?? -9;
           if (s.t - last < 0.7) break;
           lastVoice.current.set(foe.id, s.t);
@@ -689,6 +774,7 @@ export default function ArenaScreen({ quest, tickets = [], field = false, raid =
         sound.play('bell', { vol: 0.6 });
         break;
       case 'end':
+        if (s.mode === 'duel') break;                                   // o som da rodada e o do fim saem em endRound/finish
         sound.play(e.result === 'won' ? 'victory' : 'defeat', { vol: 0.8 });
         break;
       default:
@@ -714,6 +800,42 @@ export default function ArenaScreen({ quest, tickets = [], field = false, raid =
           break;
         case 'heal':
           if (e.amount >= 3) fx.text(`+${e.amount}`, at(e.x, e.y), '#8affc1', 16, 800);
+          break;
+        default:
+          break;
+      }
+    }
+  }
+
+  /** O que o rival do duelo fez: som, sprites do golpe ou do poder e os avisos em cima dele. */
+  function showFoe(events: ArenaEvent[], foe: ArenaState, r: ArenaRenderer, fx: BattleVfx) {
+    const at = (x: number, y: number) => r.toScreen(x, y);
+    for (const e of events) {
+      if (e.t !== 'end' && e.t !== 'death' && e.t !== 'perfect') playSound(e, foe);
+      r.rivalEvent(e, foe);
+      switch (e.t) {
+        case 'cast': {
+          const p = powerById(e.powerId);
+          if (p) fx.skillName(p.name, at(e.x, e.y - 1.25), '#ff9f8a');
+          break;
+        }
+        case 'perfect':
+          fx.text('Esquivou!', at(e.x, e.y - 0.6), '#cfd8e3', 18, 800);
+          break;
+        case 'roll':
+          fx.burst(at(e.x, e.y), '#cfd8e3', 8, 110, 3);
+          break;
+        case 'dash':
+          fx.beam(at(e.x, e.y - 0.5), at(e.tx, e.ty - 0.5), e.color, 300, 10);
+          break;
+        case 'heal':
+          if (e.amount >= 3) fx.text(`+${e.amount}`, at(e.x, e.y), '#ffb3a0', 16, 800);
+          break;
+        case 'explode':
+          if (e.kind !== 'frasco' && e.kind !== 'frasco_volatil') fx.ringPx(at(e.x, e.y), e.color, e.r * r.cam.scale, 400, 3);
+          break;
+        case 'shieldHit':
+          if (e.broken) fx.text('Escudo quebrou!', at(e.x, e.y - 1.2), '#ffd36b', 18, 900);
           break;
         default:
           break;
@@ -758,6 +880,7 @@ export default function ArenaScreen({ quest, tickets = [], field = false, raid =
         case 'hit':
           if (e.target === 'enemy') {
             if (e.dot) fx.text(`${e.amount}`, at(e.x + 0.4, e.y), '#d3a8f5', 14, 600);
+            else if (e.absorbed && e.amount <= 0) fx.text('bloqueado', at(e.x, e.y), '#9cc9ff', 14, 600);
             else fx.text(e.crit ? `${e.amount}!` : `${e.amount}`, at(e.x, e.y), e.crit ? '#ffd36b' : e.weak ? '#7ef0ff' : '#ffffff', e.crit ? 28 : 18, 700);
           } else {
             if (e.amount > 0) fx.text(`-${e.amount}`, at(e.x, e.y), '#ff6b6b', 22, 800);
@@ -884,6 +1007,7 @@ export default function ArenaScreen({ quest, tickets = [], field = false, raid =
           window.setTimeout(() => setWarn((w) => (w === e.text ? null : w)), 2200);
           break;
         case 'end':
+          if (duel) { endRound(s); break; }
           finish(s, e.result === 'won' ? 'WON' : 'LOST');
           break;
         default:
@@ -903,7 +1027,7 @@ export default function ArenaScreen({ quest, tickets = [], field = false, raid =
         return;
       }
       if (k === 'i' && !e.repeat) {
-        if (ended.current) return;
+        if (ended.current || stateRef.current?.mode === 'duel') return; // duelo é nivelado: não tem o que vestir
         if (bagRef.current) { setBag(false); setPaused(false); } else { setPaused(true); setBag(true); }
         return;
       }
@@ -994,7 +1118,7 @@ export default function ArenaScreen({ quest, tickets = [], field = false, raid =
   const hpPct = hud ? hud.hp / hud.maxHp : 1;
 
   return (
-    <div className="fixed inset-0 z-30 select-none overflow-hidden bg-[#120d09] font-fell text-parchment" role="dialog" aria-label={monster ? `Arena contra ${monster.archetype.name}` : 'Campos de Caça'}>
+    <div className="fixed inset-0 z-30 select-none overflow-hidden bg-[#120d09] font-fell text-parchment" role="dialog" aria-label={duel ? `Duelo contra ${foeLabel(duel.foe)}` : monster ? `Arena contra ${monster.archetype.name}` : 'Campos de Caça'}>
       <div ref={wrapRef} className="absolute inset-0">
         <canvas
           ref={canvasRef}
@@ -1034,6 +1158,27 @@ export default function ArenaScreen({ quest, tickets = [], field = false, raid =
           </div>
         </div>
       )}
+      {duel && (
+        <div className="pointer-events-none absolute inset-x-0 top-0 flex justify-center px-3 pt-2 sm:pl-[calc(min(46vw,260px)+1.5rem)] sm:pr-[5.5rem]" style={{ paddingTop: 'max(8px, env(safe-area-inset-top))' }}>
+          <div data-hud="top" className="px-plate px-plate--chefe w-full max-w-xl px-3 py-1.5">
+            <div className="flex items-center justify-between gap-3">
+              <p className="min-w-0 truncate font-tome text-sm">{foeLabel(duel.foe)}</p>
+              <span className="flex shrink-0 items-center gap-2 font-tome text-sm" aria-label={`Rodadas: você ${score.me}, sombra ${score.foe}`}>
+                <Pips n={score.me} color="#8affc1" />
+                <span className="w-7 text-center text-gilt" aria-label="Tempo da rodada">{Math.max(0, Math.ceil(DUEL.roundTime - (hud?.t ?? 0)))}</span>
+                <Pips n={score.foe} color="#ff7a59" />
+              </span>
+            </div>
+            <BossBar hp={hud?.bossHp ?? 0} max={hud?.bossMax ?? 1} />
+            <p className="mt-0.5 truncate text-xs text-parchment/65">{isHouse(duel.foe) ? 'Campeão da casa' : CLASSES[duel.foe.classId].name} · <span style={{ color: TIER_INFO[duel.tier].color }}>{TIER_INFO[duel.tier].label}</span></p>
+          </div>
+        </div>
+      )}
+      {duel && hud && hud.t === 0 && !result && !paused && (
+        <div key={`intro${round}`} className="pointer-events-none absolute inset-x-0 top-[34%] flex justify-center">
+          <div className="hud-frame px-5 py-2 text-center font-tome text-2xl text-gilt">Rodada {score.me + score.foe + 1}</div>
+        </div>
+      )}
       {monster && quest && (
       <div className="pointer-events-none absolute inset-x-0 top-0 flex justify-center px-3 pt-2 sm:pl-[calc(min(46vw,260px)+1.5rem)] sm:pr-[5.5rem]" style={{ paddingTop: 'max(8px, env(safe-area-inset-top))' }}>
         <div data-hud="top" className="px-plate px-plate--chefe flex w-full max-w-xl items-center gap-2 px-3 py-1.5">
@@ -1068,13 +1213,13 @@ export default function ArenaScreen({ quest, tickets = [], field = false, raid =
           <Bar label="Vida" icon="vida" fill="hp" value={hud?.hp ?? 0} max={hud?.maxHp ?? 1} extra={hud?.shield ?? 0} low={hpPct < 0.3} />
           <Bar label="Mana" icon="mana" fill="mana" value={hud?.mana ?? 0} max={hud?.maxMana ?? 1} />
           <Bar label="Vigor" icon="esquiva" fill="stamina" value={hud?.stamina ?? 0} max={hud?.maxStamina ?? 1} low={(hud?.stamina ?? 0) < RULES.rollStamina} flash={!!hud && hud.t - hud.tiredAt < 0.6} hint="esquiva" />
-          <p className="mt-1 flex items-center gap-1 text-xs text-[#ffd36b]"><PxIcon name="moeda" className="h-4 w-4" /> {practice ? 'treino (sem saque)' : `+${hud?.gold ?? 0} nesta luta`}</p>
+          <p className="mt-1 flex items-center gap-1 text-xs text-[#ffd36b]"><PxIcon name="moeda" className="h-4 w-4" /> {duel ? 'duelo nivelado, sem saque' : practice ? 'treino (sem saque)' : `+${hud?.gold ?? 0} nesta luta`}</p>
         </div>
       </div>
 
       {/* Poções */}
       <div className="absolute right-2 top-[78px] flex flex-col gap-1.5 sm:right-4 sm:top-4">
-        {ITEM_LIST.map((it) => (
+        {!duel && ITEM_LIST.map((it) => (
           <button
             key={it.id}
             onClick={() => drinkBtn(it.id)}
@@ -1107,7 +1252,7 @@ export default function ArenaScreen({ quest, tickets = [], field = false, raid =
 
       {/* Barra de poderes + ataque */}
       <div className="absolute inset-x-0 bottom-0 flex items-end justify-between gap-2 p-2 sm:justify-center sm:p-4" style={{ paddingBottom: 'max(10px, env(safe-area-inset-bottom))' }}>
-        {!TOUCH && <p className="pointer-events-none absolute bottom-[86px] left-4 hidden text-xs text-parchment/60 [text-shadow:0_1px_2px_#000] lg:block">WASD anda · mouse mira · segure o clique (ou J) para o combo · Espaço, Shift ou botão direito esquiva · 1–4 poderes · Q/E/R poções · Esc pausa</p>}
+        {!TOUCH && <p className="pointer-events-none absolute bottom-[86px] left-4 hidden text-xs text-parchment/60 [text-shadow:0_1px_2px_#000] lg:block">WASD anda · mouse mira · segure o clique (ou J) para o combo · Espaço, Shift ou botão direito esquiva · 1–4 poderes{duel ? '' : ' · Q/E/R poções'} · Esc pausa</p>}
         <div data-hud="bottom" className={`flex gap-1.5 ${TOUCH ? 'ml-auto flex-wrap justify-end' : ''}`} style={TOUCH ? { maxWidth: 200 } : undefined}>
           {powers.map((p, i) => (
             <SkillButton key={p.id} power={p} index={i} level={level} practice={practice} hud={hud} state={s} onCast={() => castPower(p.id)} />
@@ -1173,14 +1318,16 @@ export default function ArenaScreen({ quest, tickets = [], field = false, raid =
       {paused && !bag && !result && (
         <Overlay>
           <p className="font-tome text-2xl font-bold text-gilt">Pausa</p>
-          <p className="mt-2 text-sm text-parchment/75">{hunting ? 'Voltar guarda os pontos, moedas e itens desta caçada.' : 'Fugir não tira nada; o monstro continua rondando a Torre.'}</p>
+          <p className="mt-2 text-sm text-parchment/75">{duel ? 'Desistir gasta o duelo de hoje, mas não conta como derrota.' : hunting ? 'Voltar guarda os pontos, moedas e itens desta caçada.' : 'Fugir não tira nada; o monstro continua rondando a Torre.'}</p>
           <div className="mt-4 flex flex-wrap justify-center gap-2">
             <button onClick={flee} className="flex items-center gap-1 rounded border border-gilt/60 px-4 py-1.5 font-tome text-sm text-gilt hover:bg-white/10">
-              <PxIcon name="esquiva" className="h-4 w-4" /> {hunting ? 'Voltar à vila' : 'Fugir'}
+              <PxIcon name="esquiva" className="h-4 w-4" /> {hunting ? 'Voltar à vila' : duel ? 'Desistir' : 'Fugir'}
             </button>
+            {!duel && (
             <button onClick={() => setBag(true)} className="flex items-center gap-1 rounded border border-gilt/60 px-4 py-1.5 font-tome text-sm text-gilt hover:bg-white/10" title="Vestir e tirar equipamento (tecla I)">
               Inventário (I)
             </button>
+            )}
             <button onClick={() => setPaused(false)} autoFocus className="flex items-center gap-1 rounded border-2 border-gilt bg-gradient-to-b from-[#5a2615] to-[#2c0f07] px-4 py-1.5 font-tome text-sm text-gilt hover:brightness-125">
               <PxIcon name="play" className="h-4 w-4" /> Continuar
             </button>
@@ -1188,7 +1335,27 @@ export default function ArenaScreen({ quest, tickets = [], field = false, raid =
         </Overlay>
       )}
 
-      {result && (
+      {result?.duel && duel && (
+        <Overlay>
+          <Ribbon win={result.res === 'WON'}>{result.res === 'WON' ? 'Vitória!' : 'Derrota'}</Ribbon>
+          <p className="mt-2 font-tome text-3xl text-gilt">{result.duel.me} x {result.duel.foe}</p>
+          <p className="mt-1 text-[17px]">{foeLabel(duel.foe)} · {TIER_INFO[duel.tier].label}</p>
+          {result.duel.medals.length > 0 && (
+            <div className="mt-3 flex flex-col items-center gap-1">
+              <span className="flex gap-1">{result.duel.medals.map((t) => <DuelMedal key={t} tier={t} className="h-10 w-10" />)}</span>
+              <p className="text-sm text-parchment/85">{result.duel.medals.length === 1 ? 'Medalha nova' : 'Medalhas novas'} contra {CLASSES[duel.foe.classId].name}</p>
+            </div>
+          )}
+          {!result.duel.ranked && <p className="mt-2 text-sm text-parchment/75">Treino: os {DUEL.dailyRanked} duelos de hoje que valem medalha já foram.</p>}
+          <div className="mt-4 flex justify-center gap-2">
+            <button onClick={() => { scoreRef.current = { me: 0, foe: 0 }; setScore({ me: 0, foe: 0 }); setRound((r) => r + 1); setPaused(false); }} className="px-btn flex items-center gap-1 px-4 py-1.5 text-sm">
+              <PxIcon name="lutar" className="h-4 w-4" /> Revanche
+            </button>
+            <button onClick={() => onExit(result.res)} autoFocus className="px-btn px-4 py-1.5 text-sm">Voltar à vila</button>
+          </div>
+        </Overlay>
+      )}
+      {result && !result.duel && (
         <Overlay>
           {result.hunt ? (
             <>
@@ -1257,6 +1424,17 @@ export default function ArenaScreen({ quest, tickets = [], field = false, raid =
         </Overlay>
       )}
     </div>
+  );
+}
+
+/** Rodadas vencidas no duelo: dois quadradinhos por lado. */
+function Pips({ n, color }: { n: number; color: string }) {
+  return (
+    <span className="flex gap-1" aria-hidden>
+      {Array.from({ length: DUEL.winsNeeded }, (_, i) => (
+        <span key={i} className="h-3 w-3 border border-black/70" style={{ background: i < n ? color : 'rgba(0,0,0,.5)', boxShadow: i < n ? `0 0 6px ${color}` : undefined }} />
+      ))}
+    </span>
   );
 }
 

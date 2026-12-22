@@ -36,7 +36,7 @@ export default function App() {
         <Route path="skills/:id" element={<SkillTreePage />} />
         <Route path="grimorio" element={<Grimoire />} />
         <Route path="battle/pve" element={<Navigate to="/mundo" replace />} />
-        <Route path="battle/pvp" element={<ComingSoon title="Duelo PvP 1x1" phase="Fase 5" description="Duelo local no mesmo navegador com atributos normalizados. Placar recreativo separado do XP profissional." />} />
+        <Route path="battle/pvp" element={<Navigate to="/mundo" replace />} />
         <Route path="rewards" element={<ComingSoon title="Conquistas" phase="P1" description="Títulos, badges e cosméticos. Sem recompensas reais (D06)." />} />
         <Route path="leaderboard" element={<ComingSoon title="Temporada" phase="P1" description="Placar recreativo com configurações de privacidade (D12)." />} />
         <Route path="gm" element={<GmOnly><GmConsole /></GmOnly>} />

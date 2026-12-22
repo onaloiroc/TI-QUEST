@@ -64,12 +64,87 @@ export class ArenaRenderer {
   /** Sprites dos poderes, zonas, escudos e golpes dos chefes (spellFx.ts). */
   private spells = new SpellFx();
 
-  constructor(private canvas: HTMLCanvasElement, private appearance: Appearance) {
+  /** Duelo (T150): o outro lutador tem o próprio desenhista (roupa, arma, efeitos), na mesma tela e câmera. */
+  private rival: ArenaRenderer | null = null;
+  /** Quando o herói caiu no duelo (ms), para o tombo. */
+  private fellAt = 0;
+
+  /** `main` = false: desenhista do rival, que não é dono do tamanho da tela. */
+  constructor(private canvas: HTMLCanvasElement, private appearance: Appearance, main = true) {
     this.g = canvas.getContext?.('2d') ?? null;
     composeSheet(appearance).then((s) => (this.heroSheet = s)).catch(() => undefined);
     for (const id of CREATURE_IDS) this.creature(id);
     itemImage('pocao_vida'); // começa a carregar poções e frascos (primeiro arremesso já com o desenho certo)
-    this.resize();
+    if (main) this.resize();
+  }
+
+  /** Duelo: quem está do outro lado. */
+  setRival(appearance: Appearance) {
+    this.rival = new ArenaRenderer(this.canvas, appearance, false);
+  }
+
+  /** Duelo: golpe ou poder do rival (`foe` = o lado dele), com os mesmos sprites do herói. */
+  rivalEvent(e: ArenaEvent, foe: ArenaState) {
+    const r = this.rival;
+    if (!r) return;
+    r.spellEvent(e, foe);
+    if (e.t === 'attack') r.attackFx(e, foe.t);
+    if (e.t === 'explode' && (e.kind === 'frasco' || e.kind === 'frasco_volatil')) r.splashFx(e.x, e.y, e.r, e.color, foe.t);
+  }
+
+  /** Área do rival no chão: disco vermelho por baixo do efeito, para saber de quem é sem ler a cor do poder. */
+  private danger(x: number, y: number, r: number, k = 1) {
+    const g = this.g!;
+    const p = this.toScreen(x, y);
+    g.save();
+    g.beginPath();
+    g.arc(p.x, p.y, r * this.cam.scale, 0, Math.PI * 2);
+    g.fillStyle = `rgba(255,59,59,${0.16 * k})`;
+    g.fill();
+    g.lineWidth = 2;
+    g.strokeStyle = `rgba(255,90,90,${0.75 * k})`;
+    g.stroke();
+    g.restore();
+  }
+
+  /** O rival de pé: anel vermelho no chão, o herói dele e a plaquinha com nome e vida. */
+  private rivalHero(r: ArenaRenderer, foe: ArenaState, now: number) {
+    const g = this.g!;
+    const sc = this.cam.scale;
+    const h = foe.hero;
+    const p = this.toScreen(h.x, h.y);
+    if (h.hp > 0) {
+      this.aura(p.x, p.y - sc * 0.7, sc * 1.1, '#b066ff', now);
+      g.strokeStyle = 'rgba(255,90,90,.9)';
+      g.fillStyle = 'rgba(255,59,59,.2)';
+      g.lineWidth = Math.max(2, sc * 0.05);
+      g.beginPath();
+      g.ellipse(p.x, p.y, sc * 0.5, sc * 0.22, 0, 0, Math.PI * 2);
+      g.fill();
+      g.stroke();
+    }
+    r.hero(foe, now);
+    if (h.hp <= 0) return;
+    const bw = sc * 1.3;
+    const top = p.y - sc * 1.85;
+    g.fillStyle = 'rgba(0,0,0,.65)';
+    g.fillRect(p.x - bw / 2 - 1, top - 1, bw + 2, 7);
+    g.fillStyle = '#ff5a4d';
+    g.fillRect(p.x - bw / 2, top, bw * Math.max(0, h.hp / h.maxHp), 5);
+    if (h.shield > 0 && h.shieldUntil > foe.t) {
+      g.fillStyle = '#9cc9ff';
+      g.fillRect(p.x - bw / 2, top - 3, bw * Math.min(1, h.shield / Math.max(1, h.shieldMax)), 2);
+    }
+  }
+
+  /** O herói no chão no fim da rodada: a queda do LPC, que acaba deitada. */
+  private fallen(h: ArenaState['hero'], now: number) {
+    if (!this.fellAt) this.fellAt = now;
+    if (!this.heroSheet) return;
+    const size = this.cam.scale * 2;
+    const p = this.toScreen(h.x, h.y);
+    const col = Math.min(5, Math.floor((now - this.fellAt) / 130));
+    this.g!.drawImage(this.heroSheet, col * LPC_FRAME, LPC_ANIM.hurt.row * LPC_FRAME, LPC_FRAME, LPC_FRAME, p.x - size / 2, p.y - size * 0.86, size, size);
   }
 
   /** Trocou o equipamento no meio da luta (Inventário na pausa): monta a folha nova e troca quando ficar pronta. */
@@ -352,7 +427,8 @@ export class ArenaRenderer {
     g.restore();
   }
 
-  render(s: ArenaState, now: number) {
+  /** `foe` = o lado do rival, no duelo. */
+  render(s: ArenaState, now: number, foe: ArenaState | null = null) {
     this.lastNow = now;
     const g = this.g;
     if (!g) return;
@@ -363,6 +439,8 @@ export class ArenaRenderer {
       this.floor = null;
     }
     this.updateCamera(s);
+    const rival = foe ? this.rival : null;
+    if (rival) Object.assign(rival, { cam: this.cam, lastNow: now, w: this.w, h: this.h, dpr: this.dpr, mapW: this.mapW, mapH: this.mapH });
     if (!this.floor || (!this.floorArt && sceneReady(this.theme))) this.buildFloor(s);
     const sc = this.cam.scale;
     g.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
@@ -419,6 +497,13 @@ export class ArenaRenderer {
       g.stroke();
       g.globalAlpha = 1;
     }
+    if (rival && foe) {
+      for (const z of foe.zones) {
+        if (z.dps > 0 || z.slow) this.danger(z.x, z.y, z.r);
+        if (!rival.spells.zone(rival.view(), z, foe)) rival.zone(z.x, z.y, z.r, z.color, now, (foe.t - z.start) / (z.until - z.start));
+      }
+      for (const st of foe.strikes) this.danger(st.x, st.y, st.r, Math.max(0.35, Math.min(1, 1 - (st.at - foe.t) / 0.5)));
+    }
     for (const e of s.enemies) if (e.attack) this.telegraph(e);
     for (const sp of s.spawns) this.spawnMarker(sp.x, sp.y, 1 - Math.max(0, sp.at - s.t) / 0.8, now);
 
@@ -467,12 +552,21 @@ export class ArenaRenderer {
 
     this.drawFx(s.t, true);
     this.spells.drawGround(view, s);
+    if (rival && foe) {
+      rival.drawFx(foe.t, true);
+      rival.spells.drawGround(rival.view(), foe);
+      rival.updateCorpses(foe);
+    }
 
     this.updateCorpses(s);
     // Personagens em ordem de profundidade
     type Drawable = { y: number; draw: () => void };
     const list: Drawable[] = [];
-    for (const e of s.enemies) list.push({ y: e.y, draw: () => this.enemy(e, s, now) });
+    for (const e of s.enemies) if (!e.rival) list.push({ y: e.y, draw: () => this.enemy(e, s, now) });
+    if (rival && foe) {
+      for (const m of foe.summons) list.push({ y: m.y, draw: () => { this.danger(m.x, m.y, 0.42, 0.8); rival.summon(m, foe, now); } });
+      list.push({ y: foe.hero.y, draw: () => this.rivalHero(rival, foe, now) });
+    }
     for (const k of this.corpses) list.push({ y: k.y - 0.2, draw: () => this.corpse(k, s.t) });
     for (const m of s.summons) list.push({ y: m.y, draw: () => this.summon(m, s, now) });
     list.push({ y: s.hero.y, draw: () => this.hero(s, now) });
@@ -483,6 +577,19 @@ export class ArenaRenderer {
     this.drawFx(s.t, false);
     this.spells.drawTop(view, s);
     for (const p of s.projectiles) this.projectile(p, now, s.hero.weapon.rarity);
+    if (rival && foe) {
+      rival.drawFx(foe.t, false);
+      rival.spells.drawTop(rival.view(), foe);
+      for (const p of foe.projectiles) {
+        // Disparo do rival: mancha vermelha no chão, embaixo dele
+        const q = this.toScreen(p.x, p.y + 0.32);
+        g.fillStyle = 'rgba(255,59,59,.45)';
+        g.beginPath();
+        g.ellipse(q.x, q.y, sc * 0.3, sc * 0.13, 0, 0, Math.PI * 2);
+        g.fill();
+        rival.projectile(p, now, foe.hero.weapon.rarity);
+      }
+    }
     if (this.projLife.size > 200) for (const id of [...this.projLife.keys()]) if (!s.projectiles.some((p) => p.id === id)) this.projLife.delete(id);
     this.offscreenArrow(s, now);
   }
@@ -779,6 +886,8 @@ export class ArenaRenderer {
     const h = s.hero;
     const sc = this.cam.scale;
     this.shadow(h.x, h.y, 0.8);
+    if (s.mode === 'duel' && h.hp <= 0) return this.fallen(h, now);
+    this.fellAt = 0;
     const size = sc * 2;
     const k = size / LPC_FRAME;
     const dir = h.dir;

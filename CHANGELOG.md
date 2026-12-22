@@ -4,6 +4,12 @@ A versão aparece no canto inferior esquerdo da vila e na tela de entrada (`v1.0
 (`release`). Cada PR sobe a versão no `package.json` com `npm run versao -- patch` (correção) ou `-- minor` (novidade)
 e acrescenta uma linha aqui. `major` só quando o Mestre combinar (mudança grande de regra ou de temporada).
 
+## 1.5.0 — 2026-12-22
+Arena dos Duelos aberta: luta 1x1 em melhor de 3 contra a sombra de um colega, a sua própria ou um dos dez campeões da
+casa, com três forças (Aprendiz, Veterana e Lendária). Os dois entram nivelados: mesmo nível, arma comum, todos os
+poderes da classe, sem poção nem equipamento. Vale medalha por classe (30 no total) e título para usar na ficha; não dá
+XP, moeda nem item. Cinco duelos por dia valem medalha, o resto é treino (T150).
+
 ## 1.4.0 — 2026-12-13
 Menu da vila em três grupos (Herói, Vila, Jogo), com aviso em número nos botões que têm algo esperando
 (pontos de atributo, de habilidade e da árvore; chamados para coletar e missões com ajuste pedido), a tecla de atalho

@@ -210,7 +210,7 @@ export const SHOPKEEPERS: Shopkeeper[] = [
     enter: 'Entrar na Arena',
     lines: [
       'Reinaldo, mestre de armas. Se chegou até a cerca, é porque quer apanhar com propósito.',
-      'Aqui dentro dá para treinar contra qualquer chamado seu sem valer XP. Erre à vontade na areia.',
+      'Aqui é duelo: você contra a sombra de um colega ou de um campeão da casa, os dois nivelados. Não vale XP, vale medalha.',
       'Quem não treina na areia, aprende no chamado do cliente.',
     ],
     chatter: [

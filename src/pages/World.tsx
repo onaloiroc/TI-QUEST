@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Navigate, useNavigate } from 'react-router-dom';
-import { Backpack, BookOpen, Coins, Dumbbell, GitBranch, Hammer, Compass, Network, ScrollText, Swords, User } from 'lucide-react';
+import { Backpack, BookOpen, Coins, Dumbbell, GitBranch, Hammer, Compass, Network, ScrollText, User } from 'lucide-react';
 import GameClock from '../components/GameClock';
 import PxIcon from '../components/PxIcon';
 import VersionTag from '../components/VersionTag';
@@ -8,7 +8,7 @@ import NpcPortrait from '../components/NpcPortrait';
 import { useGame, heroLevel } from '../store/gameStore';
 import { useActiveCharacter, useCharacterProgress } from '../store/selectors';
 import { CLASSES } from '../domain/classes';
-import type { Quest } from '../domain/types';
+import type { Character, Quest } from '../domain/types';
 import { gameBus, type InteractTarget } from '../game/bus';
 import { buildVillage } from '../game/villageMap';
 import { keeperFromId, tipsFor, type VillageState } from '../game/shopkeepers';
@@ -43,6 +43,8 @@ import RefineSection from './RefinePanel';
 import { canEnterDungeon, describeDungeon, dungeonCost, dungeonLevel } from '../domain/dungeon';
 import GearSection from './GearPanel';
 import InventoryPanel from './InventoryPanel';
+import DuelPanel from './DuelPanel';
+import type { DuelTier } from '../domain/duel';
 import SoundToggle from '../components/SoundToggle';
 import TouchPad from '../components/TouchPad';
 import { sound } from '../game/audio';
@@ -66,7 +68,7 @@ type Dialog = { speaker: string; lines: string[]; actions?: Array<{ label: strin
    */
   art?: string; look?: Appearance; face?: FaceId };
 /** hunt = mapa aberto; field = Campo dos Chamados (os chamados prontos do herói, todos juntos). */
-type BattleSetup = { questId: string; practice: boolean; hunt?: boolean; field?: boolean; raid?: RaidInfo; depth?: number };
+type BattleSetup = { questId: string; practice: boolean; hunt?: boolean; field?: boolean; raid?: RaidInfo; depth?: number; duel?: { foe: Character; tier: DuelTier } };
 
 const DIFFICULTY: Record<Quest['difficulty'], string> = { EASY: 'Fraco', MEDIUM: 'Comum', HARD: 'Perigoso', BOSS: 'Chefe' };
 const STATUS: Partial<Record<Quest['status'], string>> = {
@@ -533,8 +535,8 @@ function WorldScreen() {
         ) : null;
       })()}
       {panel && (
-        <PanelWindow title={PANEL_TITLES[panel]} panel={panel} onClose={() => setPanel(null)} wide={panel === 'grimorio' || panel === 'ficha' || panel === 'academia' || panel === 'inventario' || panel === 'arvore'}>
-          <PanelContent id={panel} characterId={active.id} mobs={mobs} onOpen={(id) => setPanel(id)} onFight={(id) => startBattle(id, false)} onExam={(id) => { setPanel(null); setExam(id); }} onHunt={(depth) => { setPanel(null); setBattle({ questId: '', practice: false, hunt: true, depth }); }} onField={openField} />
+        <PanelWindow title={PANEL_TITLES[panel]} panel={panel} onClose={() => setPanel(null)} wide={panel === 'grimorio' || panel === 'ficha' || panel === 'academia' || panel === 'inventario' || panel === 'arvore' || panel === 'arena'}>
+          <PanelContent id={panel} characterId={active.id} mobs={mobs} onOpen={(id) => setPanel(id)} onFight={(id) => startBattle(id, false)} onExam={(id) => { setPanel(null); setExam(id); }} onDuel={(foe, tier) => { setPanel(null); setBattle({ questId: '', practice: true, duel: { foe, tier } }); }} onHunt={(depth) => { setPanel(null); setBattle({ questId: '', practice: false, hunt: true, depth }); }} onField={openField} />
         </PanelWindow>
       )}
       {SERVER_MODE && !battle && <RaidLayer meId={active.id} onStart={(r) => { setPanel(null); setDialog(null); setBattle({ questId: '', practice: false, hunt: true, field: true, raid: r }); }} />}
@@ -553,7 +555,12 @@ function WorldScreen() {
           />
         </Suspense>
       )}
-      {battle && !battle.hunt && (() => {
+      {battle?.duel && (
+        <Suspense fallback={<div className="fixed inset-0 z-30 grid place-items-center bg-black/80 font-tome text-xl text-gilt">Chamando a sombra…</div>}>
+          <ArenaScreen quest={null} duel={battle.duel} character={active} level={progress.level} practice onExit={() => { setBattle(null); setPanel('arena'); }} />
+        </Suspense>
+      )}
+      {battle && !battle.hunt && !battle.duel && (() => {
         const q = quests.find((x) => x.id === battle.questId);
         if (!q) return null;
         return (
@@ -642,7 +649,7 @@ function PanelWindow({ title, panel, onClose, wide, children }: { title: string;
   );
 }
 
-function PanelContent({ id, characterId, mobs, onOpen, onFight, onExam, onHunt, onField }: { id: PanelId; characterId: string; mobs: Quest[]; onOpen: (id: PanelId) => void; onFight: (questId: string) => void; onExam: (examId: string) => void; onHunt: (depth: number) => void; onField: () => void }) {
+function PanelContent({ id, characterId, mobs, onOpen, onFight, onExam, onHunt, onField, onDuel }: { onDuel: (foe: Character, tier: DuelTier) => void; id: PanelId; characterId: string; mobs: Quest[]; onOpen: (id: PanelId) => void; onFight: (questId: string) => void; onExam: (examId: string) => void; onHunt: (depth: number) => void; onField: () => void }) {
   switch (id) {
     case 'ficha':
       return <div className="font-sans"><CharacterProfile id={characterId} embedded /></div>;
@@ -663,7 +670,7 @@ function PanelContent({ id, characterId, mobs, onOpen, onFight, onExam, onHunt, 
     case 'creditos':
       return <CreditsPanel />;
     case 'arena':
-      return <Notice icon={<Swords className="h-8 w-8" />}>A Arena ainda está sendo erguida. Os duelos 1x1 chegam numa próxima fase, sem valer XP profissional.</Notice>;
+      return <DuelPanel characterId={characterId} onDuel={onDuel} />;
     case 'masmorra':
       return <HuntPanel characterId={characterId} onHunt={onHunt} />;
     case 'skills':

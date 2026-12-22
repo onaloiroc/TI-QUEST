@@ -187,6 +187,19 @@ Comum: 1 bônus pequeno (30–80 moedas); rara: 2 (140–220); épica: 3 (320–
 Cada raridade é um **modelo diferente** de arma (LPC): Espada curta → **espada longa** → **espada de luz**;
 Lança → **lança longa** → **lança-dragão**; Arco → **arco recurvo** → **arco grande**; Maça → **mangual**.
 
+## Arena dos Duelos (T150)
+
+Duelo 1x1 em melhor de 3, no prédio da Arena. O rival é a **sombra** de um colega (roupa e arma públicas dele), a sua
+própria ou um dos dez campeões da casa, sempre controlada pelo jogo: o colega não participa nem é avisado.
+
+- **Nivelado:** nível 10, arma comum, atributos da classe, todos os poderes; sem equipamento, refino, nível de
+  habilidade ou poção. Números em `DUEL` e `CLASS_DUEL_DAMAGE` (`src/domain/duel.ts`).
+- **Forças:** Aprendiz, Veterana e Lendária mudam reação, esquiva, mira e descanso. Vida e dano são iguais.
+- **Leitura:** tudo o que é do rival tem vermelho no chão (anel, área dos poderes, sombra dos disparos).
+- **Placar:** cinco duelos por dia valem medalha; vencer uma força vale também as de baixo. Só a própria pessoa vê.
+- **Motor:** dois `ArenaState` espelhados. Mexeu em poder, arma ou dano? Rode `src/domain/duel.test.ts`, que põe as
+  dez classes para lutar entre si e falha se uma passar de 85% ou ficar abaixo de 15% de vitórias.
+
 ## Sons (T68)
 Efeitos e ambientes de pacotes **CC0** do OpenGameArt (rubberduck, artisticdude, Kenney, Wolfgang_, PagDev,
 JaggedStone), preparados por `tools/build_audio.py` e tocados por `src/game/audio.ts` (Web Audio):
